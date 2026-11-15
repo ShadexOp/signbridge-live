@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saved transcripts · Classroom Captions</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f1f3fb; --ink:#12143a; --muted:#4a4e73; --line:#d6daee; --btn:#2b22c4; --on:#fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0c0e26; --ink:#eef0ff; --muted:#a9aed6; --line:#2a2e5e; --btn:#5b52f0; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font:18px/1.6 "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:48rem; margin:0 auto; padding:2rem 1rem 4rem; }
+  h1 { font-size:2rem; line-height:1.15; margin:0 0 .5rem; }
+  p.lead { color:var(--muted); margin:0 0 1.5rem; }
+  a, button { color:inherit; }
+  .item { border-top:1px solid var(--line); padding:1rem 0; }
+  .item h2 { font-size:1.2rem; margin:0; }
+  .meta { color:var(--muted); font-size:.9rem; }
+  button { font:inherit; min-height:44px; padding:.4rem 1rem; border-radius:6px; border:1px solid var(--muted); background:transparent; cursor:pointer; }
+  button.primary { background:var(--btn); color:var(--on); border-color:var(--btn); font-weight:700; }
+  ol { padding:0; margin:1rem 0 0; } li { list-style:none; margin:.4rem 0; }
+  .tag { font-size:.75rem; border:1px solid currentColor; border-radius:4px; padding:0 .3rem; margin-right:.4rem; }
+  :focus-visible { outline:3px solid var(--btn); outline-offset:2px; }
+  [hidden] { display:none; }
+</style>
+</head>
+<body>
+<main id="main">
+  <h1>Saved transcripts</h1>
+  <p class="lead" id="lead">These were saved on this device so you can read them without a connection.</p>
+  <p><a href="/dashboard">Back to the app</a> (needs a connection)</p>
+  <div id="list"></div>
+  <p id="empty" hidden>Nothing is saved on this device yet. Open a lecture while you are online and press <strong>Save for offline reading</strong>.</p>
+  <p><button id="clear" class="primary" hidden>Remove all saved transcripts from this device</button></p>
+</main>
+<script>
+(function () {
+  var KEY = "offline-transcripts-v1", list = document.getElementById("list");
+  function load() { try { var v = JSON.parse(localStorage.getItem(KEY) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+  function save(v) { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) {} }
+  function el(tag, props, kids) { var n = document.createElement(tag); for (var k in props || {}) n[k] = props[k]; (kids || []).forEach(function (c) { n.appendChild(typeof c === "string" ? document.createTextNode(c) : c); }); return n; }
+  function render() {
+    var items = load(); list.textContent = "";
+    document.getElementById("empty").hidden = items.length > 0;
+    document.getElementById("clear").hidden = items.length === 0;
+    items.forEach(function (t, i) {
+      var open = el("details", {}, [el("summary", { style: "cursor:pointer;min-height:44px" }, ["Read it (" + t.lines.length + " lines)"])]);
+      var ol = el("ol");
+      t.lines.forEach(function (l) { var li = el("li"); if (l.s && l.s !== "SPEECH") li.appendChild(el("span", { className: "tag" }, [l.s === "SIGN" ? "Sign" : "Question"])); li.appendChild(document.createTextNode(l.t)); ol.appendChild(li); });
+      open.appendChild(ol);
+      var del = el("button", {}, ["Remove"]); del.setAttribute("aria-label", "Remove " + t.title);
+      del.onclick = function () { var v = load(); v.splice(i, 1); save(v); render(); };
+      list.appendChild(el("div", { className: "item" }, [el("h2", {}, [t.title]), el("div", { className: "meta" }, ["Saved " + new Date(t.savedAt).toLocaleString()]), open, del]));
+    });
+  }
+  document.getElementById("clear").onclick = function () { if (confirm("Remove every saved transcript from this device?")) { save([]); render(); } };
+  render();
+})();
+</script>
+</body>
+</html>

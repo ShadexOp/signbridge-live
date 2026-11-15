@@ -1,0 +1,112 @@
+@import "tailwindcss";
+
+/* Dark utilities apply in the dark and high-contrast themes (set on <html data-theme>). */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, [data-theme="contrast"], [data-theme="contrast"] *));
+
+/* ---------- Colour tokens. Every pairing is checked against WCAG (see docs/PLAN.md). ---------- */
+:root {
+  --paper: #f1f3fb;        /* page */
+  --surface: #ffffff;      /* panels, inputs */
+  --ink: #12143a;          /* text */
+  --muted: #4a4e73;        /* secondary text */
+  --line: #d6daee;         /* dividers */
+  --line-strong: #7c81ad;  /* input borders */
+  --primary: #2b22c4;      /* ultramarine: actions */
+  --primary-hover: #1f189a;
+  --on-primary: #ffffff;
+  --caption: #ffd93d;      /* subtitle yellow: the one accent, used like a highlighter */
+  --on-caption: #12143a;
+  --stage: #0f1130;        /* the "screen" that shows captions */
+  --stage-ink: #ffffff;
+  --good: #0b6b36;
+  --bad: #b3261e;
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --paper: #0c0e26; --surface: #15183a; --ink: #eef0ff; --muted: #a9aed6; --line: #2a2e5e; --line-strong: #6a70ae;
+  --primary: #5b52f0; --primary-hover: #7068ff; --on-primary: #ffffff;
+  --stage: #05061a; --good: #5fd08b; --bad: #ff8a80;
+  color-scheme: dark;
+}
+[data-theme="contrast"] {
+  --paper: #000; --surface: #000; --ink: #fff; --muted: #ffe45c; --line: #ffe45c; --line-strong: #ffe45c;
+  --primary: #ffe45c; --primary-hover: #fff; --on-primary: #000; --caption: #ffe45c; --on-caption: #000;
+  --stage: #000; --good: #7cffa6; --bad: #ff9b94;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-caption: var(--caption);
+  --color-on-caption: var(--on-caption);
+  --color-stage: var(--stage);
+  --color-stage-ink: var(--stage-ink);
+  --color-good: var(--good);
+  --color-bad: var(--bad);
+  --font-display: "Bricolage Grotesque Variable", "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --font-sans: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html { scroll-behavior: smooth; }
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; line-height: 1.12; text-wrap: balance; }
+p, li { text-wrap: pretty; }
+
+/* Keyboard focus is always visible, on every theme. */
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
+[data-theme="dark"] :focus-visible { outline-color: var(--caption); }
+[data-theme="contrast"] :focus-visible { outline-color: #fff; }
+::selection { background: var(--caption); color: var(--on-caption); }
+
+/* Smooth, purposeful state changes only: colours and a press response. */
+a, button, input, select, textarea, summary { transition: background-color .15s ease, border-color .15s ease, color .15s ease, transform .1s ease; }
+button:active:not(:disabled) { transform: translateY(1px); }
+
+/* Subtitle-style highlighter: used for the word being emphasised. */
+.mark { background: var(--caption); color: var(--on-caption); padding: 0 .25em; border-radius: .2em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+
+/* ---------- The one orchestrated moment: a lecture captioning itself on the home page. ---------- */
+.reveal-line, .tile-lit { animation: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .reveal-line { animation: reveal var(--dur, 2.4s) steps(var(--steps, 30), end) var(--delay, 0s) both; }
+  .tile-lit { animation: light .25s ease var(--delay, 0s) both; }
+  .fade-late { animation: fade .5s ease var(--delay, 0s) both; }
+}
+@keyframes reveal { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes light { from { background: transparent; color: var(--stage-ink); transform: scale(.94); } to { transform: scale(1); } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+}
+
+/* Decorative wall of giant fingerspelling letters. Faint, fades out downward, hidden in high contrast. */
+.wall { -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 95%); mask-image: linear-gradient(to bottom, #000 30%, transparent 95%); }
+[data-theme="contrast"] .wall { display: none; }
+
+/* Movement line for the two letters that move (J and Z): it draws itself over the hand picture, then repeats. */
+.trace { stroke-dasharray: 1; stroke-dashoffset: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .trace { animation: trace 3.2s ease-in-out infinite; }
+}
+@keyframes trace {
+  0% { stroke-dashoffset: 1; opacity: 0; }
+  3% { opacity: 1; }
+  62%, 100% { stroke-dashoffset: 0; opacity: 1; }
+}
