@@ -1,0 +1,49 @@
+# Everything here is optional. The app runs without Docker; see README.
+services:
+  # Optional local MongoDB for people who don't want Atlas. It must run as a replica set,
+  # because saving captions uses transactions. Start with:  docker compose up -d mongo
+  # Then set:  DATABASE_URL="mongodb://127.0.0.1:27017/classroom?replicaSet=rs0"
+  mongo:
+    image: mongo:7
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    ports: ["27017:27017"]
+    healthcheck:
+      test: >
+        mongosh --quiet --eval
+        "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'127.0.0.1:27017'}]}).ok }"
+      interval: 5s
+      timeout: 10s
+      retries: 20
+    volumes: ["mongo-data:/data/db"]
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    restart: unless-stopped
+
+  # Optional, free caption translation (LibreTranslate). Start with:  docker compose --profile translate up -d
+  # Then set:  TRANSLATE_URL="http://127.0.0.1:5000". The first start downloads language models.
+  libretranslate:
+    profiles: ["translate"]
+    image: libretranslate/libretranslate
+    ports: ["5000:5000"]
+    environment:
+      LT_LOAD_ONLY: "en,hi,es,fr,de"   # add more codes (e.g. pa) if your version supports them; fewer = faster start
+    restart: unless-stopped
+
+  # Optional, free speech-to-text. Start with:  docker compose --profile whisper up -d
+  whisper:
+    profiles: ["whisper"]
+    build: ./services/whisper
+    ports: ["8000:8000"]
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}   # tiny/base = faster, medium/large-v3 = more accurate
+      WHISPER_API_KEY: ${WHISPER_API_KEY:-}
+    volumes:
+      - whisper-models:/models
+    restart: unless-stopped
+
+volumes:
+  mongo-data:
+  whisper-models:
