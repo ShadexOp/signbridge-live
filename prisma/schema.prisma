@@ -1,0 +1,161 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+// MongoDB. Use `npm run db:setup` (prisma db push) to create collections and indexes.
+// MongoDB does not support `prisma migrate`.
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         String   @default("STUDENT") // "TEACHER" | "STUDENT" | "ADMIN"
+  createdAt    DateTime @default(now())
+
+  emailVerified  DateTime? // null until the person clicks the link we email them
+  sessionVersion Int       @default(0) // bumping this signs the user out of every device
+  lastLoginAt    DateTime?
+
+  // Accessibility preferences, edited through actions/userSettings.ts
+  highContrast  Boolean @default(false)
+  fontScale     Int     @default(100)     // percent, 80-250
+  preferredLang String  @default("en-US") // BCP-47 tag used for speech recognition
+
+  hostedSessions ClassroomSession[] @relation("HostedSessions")
+  enrollments    Enrollment[]
+  flags          Flag[]
+  notes          LectureNote[]
+  authTokens     AuthToken[]
+  customSigns    CustomSign[]
+}
+
+model ClassroomSession {
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  title     String
+  joinCode  String    @unique
+  status    String    @default("LIVE") // "SCHEDULED" | "LIVE" | "ENDED"
+  startedAt DateTime  @default(now())
+  endedAt   DateTime?
+
+  scheduledFor   DateTime? // when a scheduled lecture is due to start
+  reminderSentAt DateTime? // set once the reminder emails have gone out
+
+  hostId String @db.ObjectId
+  host   User   @relation("HostedSessions", fields: [hostId], references: [id], onDelete: Cascade)
+
+  logs        TranscriptLog[]
+  notes       LectureNote[]
+  enrollments Enrollment[]
+
+  @@index([hostId, startedAt])
+  @@index([status, scheduledFor])
+}
+
+// Students who joined a session with its code. Controls who can read captions.
+// (MongoDB has no composite primary keys, so this has its own id plus a unique pair.)
+model Enrollment {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  joinedAt    DateTime @default(now())
+  lastSeenSeq Int      @default(0) // the last caption line this student saw, for the "while you were away" catch-up
+
+  userId    String           @db.ObjectId
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId String           @db.ObjectId
+  session   ClassroomSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, sessionId])
+  @@index([sessionId])
+}
+
+model TranscriptLog {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  seq        Int                         // ordering within a session
+  text       String
+  source     String   @default("SPEECH") // "SPEECH" | "SIGN" | "CHAT"
+  speaker    String?                     // display name of whoever produced it
+  lang       String   @default("en-US")
+  confidence Float?
+  createdAt  DateTime @default(now())
+
+  sessionId String           @db.ObjectId
+  session   ClassroomSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  flags     Flag[]
+
+  @@unique([sessionId, seq])
+  @@index([sessionId, createdAt])
+}
+
+// A student marks a caption line as important.
+model Flag {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  createdAt DateTime @default(now())
+
+  userId String        @db.ObjectId
+  user   User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  logId  String        @db.ObjectId
+  log    TranscriptLog @relation(fields: [logId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, logId])
+}
+
+// Supplementary material uploaded by the teacher.
+model LectureNote {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  title     String
+  content   String
+  createdAt DateTime @default(now())
+
+  sessionId String           @db.ObjectId
+  session   ClassroomSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  authorId  String           @db.ObjectId
+  author    User             @relation(fields: [authorId], references: [id], onDelete: Cascade)
+}
+
+// Single-use links we email: verify an address, reset a password, confirm a new address.
+// Only a SHA-256 hash of the token is stored, so a database leak can't be used to take over accounts.
+model AuthToken {
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  type      String    // "VERIFY_EMAIL" | "RESET_PASSWORD" | "CHANGE_EMAIL"
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  newEmail  String?   // CHANGE_EMAIL only
+  createdAt DateTime  @default(now())
+
+  userId String @db.ObjectId
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+}
+
+// Who did what, for the admin panel's activity log.
+model AuditLog {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  createdAt DateTime @default(now())
+  actorId   String?  @db.ObjectId
+  actorName String?
+  action    String   // e.g. "auth.login", "admin.role_change"
+  target    String?
+  detail    String?
+
+  @@index([createdAt])
+}
+
+// A sign the user taught the app by recording it (whole words, beyond the alphabet).
+model CustomSign {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  word      String
+  samples   String   // JSON: recorded hand-movement sequences
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String @db.ObjectId
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, word])
+}
