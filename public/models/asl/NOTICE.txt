@@ -1,0 +1,6 @@
+ASL alphabet classifier weights (model.json, group1-shard1of1.bin, labels.json)
+Source:  https://github.com/017Mehul/asl-sign-language-recognition-ai
+Author:  Mehul Gupta, MIT License (see LICENSE.txt in this folder).
+Input:   63 normalised MediaPipe hand-landmark coordinates. Output: 26 classes (A-Z).
+
+Hand tracking uses Google MediaPipe HandLandmarker (Apache 2.0), downloaded by `npm run setup:assets`.
