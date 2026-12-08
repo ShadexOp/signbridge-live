@@ -31,6 +31,36 @@ export interface LogEvent {
   text: string;
   source: string;
   speaker: string | null;
+  authorId: string | null;
+  deleted?: boolean;
+  deletedByName?: string | null;
+  deletedByRole?: string | null;
+}
+
+export interface RawLogRow {
+  id: string;
+  seq: number;
+  text: string;
+  source: string;
+  speaker: string | null;
+  authorId: string | null;
+  deletedAt?: Date | null;
+  deletedByName?: string | null;
+  deletedByRole?: string | null;
+}
+
+/** Masks deleted message content for students while preserving moderation visibility for the host/admin. */
+export function sanitizeLogForViewer(row: RawLogRow, canSeeDeletedOriginal: boolean): LogEvent {
+  const deleted = !!row.deletedAt;
+  return {
+    id: row.id,
+    seq: row.seq,
+    text: deleted && !canSeeDeletedOriginal ? "" : row.text,
+    source: row.source,
+    speaker: row.speaker,
+    authorId: row.authorId ?? null,
+    ...(deleted ? { deleted: true, deletedByName: row.deletedByName ?? null, deletedByRole: row.deletedByRole ?? null } : {}),
+  };
 }
 
 type Access = { ok: true; hostId: string; status: string; title: string } | { ok: false; status: number; error: string };
@@ -53,7 +83,7 @@ export async function checkAccess(sessionId: string, session: Session): Promise<
  * The database is the source of truth; if Redis is down the lines are still saved,
  * and viewers catch up from the database when they reconnect.
  */
-export async function appendSegments(sessionId: string, speaker: string, segments: z.output<typeof segmentSchema>[]): Promise<LogEvent[]> {
+export async function appendSegments(sessionId: string, speaker: string, segments: z.output<typeof segmentSchema>[], authorId?: string | null): Promise<LogEvent[]> {
   // Two writers can pick the same next `seq` at once. The unique index (sessionId, seq) rejects the
   // loser, which simply retries with a fresh number. MongoDB transactions need a replica set (Atlas is one).
   let created: LogEvent[] | null = null;
@@ -65,8 +95,8 @@ export async function appendSegments(sessionId: string, speaker: string, segment
         const out: LogEvent[] = [];
         for (const s of segments) {
           const row = await tx.transcriptLog.create({
-            data: { sessionId, seq: ++seq, text: s.text, source: s.source, speaker, lang: s.lang, confidence: s.confidence ?? null },
-            select: { id: true, seq: true, text: true, source: true, speaker: true },
+            data: { sessionId, seq: ++seq, text: s.text, source: s.source, speaker, authorId: authorId ?? null, lang: s.lang, confidence: s.confidence ?? null },
+            select: { id: true, seq: true, text: true, source: true, speaker: true, authorId: true },
           });
           out.push(row);
         }

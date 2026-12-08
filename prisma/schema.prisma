@@ -73,14 +73,19 @@ model Enrollment {
 }
 
 model TranscriptLog {
-  id         String   @id @default(auto()) @map("_id") @db.ObjectId
-  seq        Int                         // ordering within a session
-  text       String
-  source     String   @default("SPEECH") // "SPEECH" | "SIGN" | "CHAT"
-  speaker    String?                     // display name of whoever produced it
-  lang       String   @default("en-US")
-  confidence Float?
-  createdAt  DateTime @default(now())
+  id            String    @id @default(auto()) @map("_id") @db.ObjectId
+  seq           Int                         // ordering within a session
+  text          String
+  source        String    @default("SPEECH") // "SPEECH" | "SIGN" | "CHAT"
+  speaker       String?                     // display name of whoever produced it
+  authorId      String?   @db.ObjectId      // sender userId, for per-user delete permissions
+  deletedAt     DateTime?                   // soft-delete timestamp (hidden from students, kept for host moderation)
+  deletedById   String?   @db.ObjectId
+  deletedByName String?
+  deletedByRole String?                     // "STUDENT" | "TEACHER" | "ADMIN"
+  lang          String    @default("en-US")
+  confidence    Float?
+  createdAt     DateTime  @default(now())
 
   sessionId String           @db.ObjectId
   session   ClassroomSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)

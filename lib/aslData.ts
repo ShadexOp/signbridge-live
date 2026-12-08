@@ -55,6 +55,11 @@ export const COMMON_SIGNS: CommonSign[] = [
   { word: "No", how: "Tap your index and middle fingers against your thumb, like a mouth closing." },
   { word: "Help", how: "Rest a fist with the thumb up on your flat palm, then lift both hands together." },
   { word: "I love you", how: "Extend your thumb, index finger and little finger at once, holding your middle and ring fingers down." },
+  { word: "Stop", how: "Hold one flat palm steady and chop the edge of your other flat hand down onto it." },
+  { word: "More", how: "Pinch the fingertips of both hands together and tap your hands together repeatedly." },
+  { word: "All done", how: "Hold both open hands near your chest and sweep them outward apart." },
+  { word: "Understand", how: "Hold a fist near your forehead and flick your index finger straight up." },
+  { word: "Water", how: "Make a W handshape (three middle fingers up) and tap your chin." },
 ];
 
 /** Where the hand drawing for a letter lives. `dark` is the lighter-lined copy for dark backgrounds. */

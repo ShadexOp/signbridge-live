@@ -1,15 +1,14 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
-import { Flag, Keyboard, Languages, Maximize2, Minus, Plus, Rows3, Type } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { Flag, Keyboard, Languages, Maximize2, Minus, Plus, Rows3, Trash2, Type } from "lucide-react";
 import { toggleFlag } from "@/actions/flags";
+import { useClassroomLive } from "@/components/ClassroomLiveProvider";
 import { TRANSLATE_TARGETS } from "@/lib/languages";
+import type { LogEvent } from "@/lib/transcripts";
 
-interface Log { id: string; seq: number; text: string; source: string; speaker: string | null }
 interface Props {
   sessionId: string;
-  initialLogs: Log[];
   initialFlagged: string[];
   canFlag: boolean;
   live: boolean;
@@ -27,7 +26,7 @@ type View = "transcript" | "big";
 type BrowserTranslator = { translate(text: string): Promise<string> };
 type TranslatorCtor = { create(o: { sourceLanguage: string; targetLanguage: string }): Promise<BrowserTranslator> };
 
-function Chip({ log, hostName }: { log: Log; hostName?: string }) {
+function Chip({ log, hostName }: { log: LogEvent; hostName?: string }) {
   if (log.source === "SPEECH") {
     if (!hostName || !log.speaker || log.speaker === hostName) return null;
     return <span className="mr-2 rounded border border-current px-1 align-middle text-[0.6em]">Speech · {log.speaker}</span>;
@@ -36,16 +35,38 @@ function Chip({ log, hostName }: { log: Log; hostName?: string }) {
   return <span className="mr-2 rounded border border-current px-1 align-middle text-[0.6em]">{label}{log.speaker ? ` · ${log.speaker}` : ""}</span>;
 }
 
-const SHORTCUTS: [string, string][] = [["B", "Big captions on or off"], ["+  /  −", "Larger or smaller text"], ["F", "Full screen (in big captions)"], ["T", "Translation on or off"], ["?", "Show this list"]];
+const SHORTCUTS: [string, string][] = [
+  ["B", "Big captions on or off"],
+  ["+  /  −", "Larger or smaller text"],
+  ["F", "Full screen (in big captions)"],
+  ["T", "Translation on or off"],
+  ["?", "Show this list"],
+];
 
-/** Caption feed kept in sync over Server-Sent Events. Big-caption view, translation, keyboard shortcuts and catch-up reporting. */
-export default function LiveCaptionFeed({ sessionId, initialLogs, initialFlagged, canFlag, live, fontScale, highContrast, reportSeen = false, hostName, translateAvailable = false }: Props) {
-  const router = useRouter();
-  const [logs, setLogs] = useState(initialLogs);
+/** Caption feed consuming live SSE updates, big-caption view, translation, moderation/deletion, and catch-up reporting. */
+export default function LiveCaptionFeed({
+  sessionId,
+  initialFlagged,
+  canFlag,
+  live,
+  fontScale,
+  highContrast,
+  reportSeen = false,
+  hostName,
+  translateAvailable = false,
+}: Props) {
+  const {
+    logs,
+    connected,
+    ended,
+    currentUserId,
+    isHost,
+    isAdmin,
+    canSeeDeletedOriginal,
+    deleteMessage,
+  } = useClassroomLive();
+
   const [flagged, setFlagged] = useState(new Set(initialFlagged));
-  const [connected, setConnected] = useState(false);
-  const [endedByStream, setEndedByStream] = useState(false);
-  const ended = !live || endedByStream;
   const [view, setView] = useState<View>("transcript");
   const [scale, setScale] = useState(fontScale);
   const [target, setTarget] = useState("");
@@ -53,57 +74,37 @@ export default function LiveCaptionFeed({ sessionId, initialLogs, initialFlagged
   const translationsRef = useRef(translations);
   useEffect(() => { translationsRef.current = translations; }, [translations]);
   const [transError, setTransError] = useState(false);
-  const [builtIn, setBuiltIn] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const builtIn = useSyncExternalStore(
+    () => () => {},
+    () => typeof (self as unknown as { Translator?: unknown }).Translator !== "undefined",
+    () => false,
+  );
   const [, startTransition] = useTransition();
   const boxRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLLIElement>(null);
   const helpRef = useRef<HTMLDialogElement>(null);
-  const lastSeq = useRef(initialLogs.at(-1)?.seq ?? 0);
-  const reportedSeq = useRef(lastSeq.current);
+  const latestSeqRef = useRef(0);
+  const reportedSeq = useRef(0);
 
-  /* ---------- live updates ---------- */
   useEffect(() => {
-    if (!live) return;
-    let es: EventSource | null = null;
-    let retry: ReturnType<typeof setTimeout>;
-    let delay = 1000;
-    let cancelled = false;
+    latestSeqRef.current = logs.at(-1)?.seq ?? 0;
+  }, [logs]);
 
-    // Reconnect by hand so each attempt resumes from the latest line we have.
-    const connect = () => {
-      es = new EventSource(`/api/classrooms/${sessionId}/stream?after=${lastSeq.current}`);
-      es.onopen = () => { setConnected(true); delay = 1000; };
-      es.onerror = () => {
-        setConnected(false);
-        es?.close();
-        if (!cancelled) { retry = setTimeout(connect, delay); delay = Math.min(delay * 2, 15000); }
-      };
-      es.addEventListener("log", (e) => {
-        const log: Log = JSON.parse((e as MessageEvent).data);
-        if (log.seq <= lastSeq.current) return;
-        lastSeq.current = log.seq;
-        setLogs((prev) => [...prev, log]);
-      });
-      es.addEventListener("ended", () => {
-        cancelled = true;
-        clearTimeout(retry);
-        setConnected(false);
-        setEndedByStream(true);
-        es?.close();
-        router.refresh();
-      });
-    };
-    connect();
-    return () => { cancelled = true; clearTimeout(retry); es?.close(); };
-  }, [sessionId, live, router]);
-
-  useEffect(() => { if (view === "transcript") endRef.current?.scrollIntoView({ block: "end" }); }, [logs.length, view]);
+  useEffect(() => {
+    if (view === "transcript") endRef.current?.scrollIntoView({ block: "end" });
+  }, [logs.length, view]);
 
   /* ---------- remember how far this student has read ---------- */
   const reportNow = useCallback(() => {
-    if (!reportSeen || lastSeq.current <= reportedSeq.current) return;
-    reportedSeq.current = lastSeq.current;
-    void fetch(`/api/classrooms/${sessionId}/seen`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ seq: lastSeq.current }), keepalive: true }).catch(() => {});
+    if (!reportSeen || latestSeqRef.current <= reportedSeq.current) return;
+    reportedSeq.current = latestSeqRef.current;
+    void fetch(`/api/classrooms/${sessionId}/seen`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seq: latestSeqRef.current }),
+      keepalive: true,
+    }).catch(() => {});
   }, [reportSeen, sessionId]);
 
   useEffect(() => {
@@ -113,38 +114,48 @@ export default function LiveCaptionFeed({ sessionId, initialLogs, initialFlagged
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", reportNow);
     reportNow();
-    return () => { clearInterval(id); document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", reportNow); reportNow(); };
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", reportNow);
+      reportNow();
+    };
   }, [reportSeen, reportNow]);
 
   /* ---------- translation ---------- */
-  useEffect(() => { setBuiltIn(typeof (self as unknown as { Translator?: unknown }).Translator !== "undefined"); }, []);
   const canTranslate = translateAvailable || builtIn;
   const translatorRef = useRef<{ target: string; t: BrowserTranslator } | null>(null);
 
   const translateLine = useCallback(async (text: string, to: string): Promise<string | null> => {
-    if (builtIn) { // the browser's own on-device translator: private and free
+    if (builtIn) {
       try {
         if (translatorRef.current?.target !== to) {
           const T = (self as unknown as { Translator: TranslatorCtor }).Translator;
           translatorRef.current = { target: to, t: await T.create({ sourceLanguage: "en", targetLanguage: to }) };
         }
         return await translatorRef.current.t.translate(text);
-      } catch { /* not supported for this pair or not downloaded: fall back to the server */ }
+      } catch { /* fall back to server */ }
     }
     if (!translateAvailable) return null;
     try {
-      const res = await fetch("/api/translate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, target: to }) });
+      const res = await fetch("/api/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, target: to }),
+      });
       return res.ok ? ((await res.json()) as { translated: string }).translated : null;
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }, [builtIn, translateAvailable]);
 
   useEffect(() => {
     if (!target) return;
     let cancelled = false;
     (async () => {
-      for (const l of logs.slice(-40)) { // newest 40 lines; older ones aren't worth the requests
+      for (const l of logs.slice(-40)) {
         const key = `${l.id}:${target}`;
-        if (translationsRef.current[key] !== undefined || l.source === "SIGN") continue;
+        if (translationsRef.current[key] !== undefined || l.source === "SIGN" || l.deleted) continue;
         const out = await translateLine(l.text, target);
         if (cancelled) return;
         if (out === null) { setTransError(true); return; }
@@ -155,14 +166,14 @@ export default function LiveCaptionFeed({ sessionId, initialLogs, initialFlagged
     return () => { cancelled = true; };
   }, [logs, target, translateLine]);
 
-  const shown = (l: Log) => (target ? translations[`${l.id}:${target}`] : undefined);
+  const shown = (l: LogEvent) => (target && !l.deleted ? translations[`${l.id}:${target}`] : undefined);
 
   /* ---------- keyboard shortcuts ---------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const el = e.target as HTMLElement | null;
-      if (el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) return; // never steal typing
+      if (el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) return;
       const k = e.key.toLowerCase();
       if (k === "b") setView((v) => (v === "big" ? "transcript" : "big"));
       else if (k === "+" || k === "=") setScale((s) => Math.min(300, s + 20));
@@ -177,8 +188,37 @@ export default function LiveCaptionFeed({ sessionId, initialLogs, initialFlagged
 
   const onFlag = (id: string) => {
     const flip = (prev: Set<string>) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; };
-    setFlagged(flip); // optimistic
+    setFlagged(flip);
     startTransition(async () => { if (!(await toggleFlag(id))) setFlagged(flip); });
+  };
+
+  const onDelete = async (l: LogEvent) => {
+    setDeletingId(l.id);
+    await deleteMessage(l.id);
+    setDeletingId(null);
+  };
+
+  const renderLine = (l: LogEvent) => {
+    if (l.deleted) {
+      const who = l.deletedByName ?? "user";
+      if (canSeeDeletedOriginal) {
+        return (
+          <span className="italic opacity-75">
+            <span className="mr-2 rounded border border-current px-1 align-middle text-[0.6em] not-italic">
+              Deleted by {who}
+            </span>
+            {l.text || "(empty)"}
+          </span>
+        );
+      }
+      return <span className="italic opacity-70">(Deleted by {who})</span>;
+    }
+    return (
+      <>
+        <Chip log={l} hostName={hostName} />
+        {l.text}
+      </>
+    );
   };
 
   const tone = highContrast ? "bg-black text-yellow-300 border-yellow-300" : "bg-surface text-ink border-line";
@@ -213,36 +253,58 @@ export default function LiveCaptionFeed({ sessionId, initialLogs, initialFlagged
       </div>
       {target && transError && <p role="status" className="border-b border-current/25 px-4 py-1 text-sm">Translation isn&apos;t available right now. Captions continue in the original language.</p>}
 
-      {/* role="log" announces additions politely without stealing focus. */}
       <div
         role="log" aria-live="polite" aria-relevant="additions" aria-label="Lecture captions" tabIndex={0}
         className={view === "big" ? "flex flex-1 flex-col justify-end gap-4 overflow-hidden p-6 sm:p-10" : "h-[55vh] overflow-y-auto p-4"}
         style={view === "big" ? { fontSize: bigSize, lineHeight: 1.2, fontWeight: 600 } : { fontSize: `${1.2 * (scale / 100)}rem`, lineHeight: 1.5 }}
       >
-        {logs.length === 0 && <p className="opacity-70">{live ? "Waiting for captions to start." : "No captions were recorded."}</p>}
+        {logs.length === 0 && <p className="opacity-70">{live && !ended ? "Waiting for captions to start." : "No captions were recorded."}</p>}
 
         {view === "big" ? (
           logs.slice(-2).map((l, i, arr) => (
             <p key={l.id} className={i < arr.length - 1 ? "opacity-60" : ""}>
-              <Chip log={l} hostName={hostName} />{l.text}
+              {renderLine(l)}
               {shown(l) && <span lang={target} className="mt-1 block text-[0.7em] font-medium opacity-90">{shown(l)}</span>}
             </p>
           ))
         ) : (
           <ul className="space-y-3">
-            {logs.map((l) => (
-              <li key={l.id} className="flex items-start gap-3">
-                <p className="flex-1"><Chip log={l} hostName={hostName} />{l.text}
-                  {shown(l) && <span lang={target} className="mt-0.5 block text-[0.85em] italic opacity-80">{shown(l)}</span>}
-                </p>
-                {canFlag && (
-                  <button type="button" onClick={() => onFlag(l.id)} aria-pressed={flagged.has(l.id)}
-                    aria-label={flagged.has(l.id) ? "Remove flag from this line" : "Flag this line as important"} className="min-h-11 min-w-11 rounded">
-                    <Flag aria-hidden className="mx-auto h-5 w-5" fill={flagged.has(l.id) ? "currentColor" : "none"} />
-                  </button>
-                )}
-              </li>
-            ))}
+            {logs.map((l) => {
+              const canDelete = !l.deleted && (isHost || isAdmin || (!!currentUserId && l.authorId === currentUserId));
+              return (
+                <li key={l.id} className="flex items-start gap-2">
+                  <p className="flex-1">
+                    {renderLine(l)}
+                    {shown(l) && <span lang={target} className="mt-0.5 block text-[0.85em] italic opacity-80">{shown(l)}</span>}
+                  </p>
+                  <div className="flex shrink-0 items-center">
+                    {canFlag && !l.deleted && (
+                      <button
+                        type="button"
+                        onClick={() => onFlag(l.id)}
+                        aria-pressed={flagged.has(l.id)}
+                        aria-label={flagged.has(l.id) ? "Remove flag from this line" : "Flag this line as important"}
+                        className="min-h-11 min-w-11 rounded"
+                      >
+                        <Flag aria-hidden className="mx-auto h-5 w-5" fill={flagged.has(l.id) ? "currentColor" : "none"} />
+                      </button>
+                    )}
+                    {canDelete && (
+                      <button
+                        type="button"
+                        disabled={deletingId === l.id}
+                        onClick={() => void onDelete(l)}
+                        aria-label={isHost && l.authorId !== currentUserId ? "Remove student message" : "Delete my message"}
+                        title={isHost && l.authorId !== currentUserId ? "Remove message" : "Delete message"}
+                        className="min-h-11 min-w-11 rounded text-bad opacity-80 hover:opacity-100 disabled:opacity-40"
+                      >
+                        <Trash2 aria-hidden className="mx-auto h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
             <li ref={endRef} aria-hidden className="list-none" />
           </ul>
         )}

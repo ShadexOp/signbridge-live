@@ -1,17 +1,23 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/session";
-import { subscribe } from "@/lib/redis";
-import { channelFor, checkAccess, type LogEvent } from "@/lib/transcripts";
+import { publisher, subscribe } from "@/lib/redis";
+import { addViewer, getCameraState, removeViewer } from "@/lib/classroomState";
+import { channelFor, checkAccess, sanitizeLogForViewer, type LogEvent } from "@/lib/transcripts";
 
 export const runtime = "nodejs";
 
+type StreamMsg =
+  | LogEvent
+  | { type: "ended" }
+  | { type: "camera"; active: boolean; frame?: string }
+  | { type: "presence"; onlineUserIds: string[]; raisedUserIds: string[] }
+  | { type: "participants"; participants: { id: string; name: string; joinedAt: string }[] }
+  | { type: "removed"; userId: string }
+  | { type: "deleted"; id: string; deletedByName: string; deletedByRole: string; authorId: string | null };
+
 /**
- * Server-Sent Events feed of new transcript lines.
- *
- * Live lines arrive through Redis pub/sub, so any number of app servers can serve any viewer.
- * To avoid gaps we subscribe first, then replay what the database already has after `?after=<seq>`,
- * then release any live lines buffered meanwhile (de-duplicated by `seq`).
+ * Server-Sent Events feed of new transcript lines, camera frames, presence, and moderation events.
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
@@ -21,6 +27,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const access = await checkAccess(id, session);
   if (!access.ok) return new Response(access.error, { status: access.status });
 
+  const canSeeDeletedOriginal = access.hostId === session.userId || session.role === "ADMIN";
   let cursor = Number(req.nextUrl.searchParams.get("after") ?? 0) || 0;
   const encoder = new TextEncoder();
   let cleanup = () => {};
@@ -55,30 +62,67 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         closed = true;
         clearInterval(heartbeat);
         unsubscribe();
+        const presenceAfter = removeViewer(id, session.userId);
+        void publisher().publish(channelFor(id), JSON.stringify({ type: "presence", ...presenceAfter })).catch(() => {});
         try { controller.close(); } catch { /* already closed */ }
       };
       req.signal.addEventListener("abort", cleanup);
 
       try {
         unsubscribe = await subscribe(channelFor(id), (raw) => {
-          const msg = JSON.parse(raw) as LogEvent | { type: "ended" };
-          if ("type" in msg && msg.type === "ended") {
-            if (replaying) ended = true;
-            else emitEnded();
-            return;
+          const msg = JSON.parse(raw) as StreamMsg;
+          if ("type" in msg) {
+            if (msg.type === "ended") {
+              if (replaying) ended = true;
+              else emitEnded();
+              return;
+            }
+            if (msg.type === "removed") {
+              if (msg.userId === session.userId) {
+                send("event: removed\ndata: {}\n\n");
+                cleanup();
+              }
+              return;
+            }
+            if (msg.type === "deleted") {
+              send(`event: deleted\ndata: ${JSON.stringify({ id: msg.id, deletedByName: msg.deletedByName, deletedByRole: msg.deletedByRole, keepText: canSeeDeletedOriginal })}\n\n`);
+              return;
+            }
+            if (msg.type === "camera") {
+              send(`event: camera\ndata: ${JSON.stringify({ active: msg.active, ...(msg.frame ? { frame: msg.frame } : {}) })}\n\n`);
+              return;
+            }
+            if (msg.type === "presence") {
+              send(`event: presence\ndata: ${JSON.stringify({ onlineUserIds: msg.onlineUserIds, raisedUserIds: msg.raisedUserIds })}\n\n`);
+              return;
+            }
+            if (msg.type === "participants") {
+              send(`event: participants\ndata: ${JSON.stringify({ participants: msg.participants })}\n\n`);
+              return;
+            }
           }
           if (replaying) buffered.push(msg as LogEvent);
           else emit(msg as LogEvent);
         });
+
         const missed = await prisma.transcriptLog.findMany({
           where: { sessionId: id, seq: { gt: cursor } },
           orderBy: { seq: "asc" },
-          select: { id: true, seq: true, text: true, source: true, speaker: true },
+          select: { id: true, seq: true, text: true, source: true, speaker: true, authorId: true, deletedAt: true, deletedByName: true, deletedByRole: true },
         });
-        missed.forEach(emit);
+        missed.map((r) => sanitizeLogForViewer(r, canSeeDeletedOriginal)).forEach(emit);
         replaying = false;
         buffered.sort((a, b) => a.seq - b.seq).forEach(emit);
         if (ended) { emitEnded(); return; }
+
+        const presence = addViewer(id, session.userId);
+        send(`event: presence\ndata: ${JSON.stringify(presence)}\n\n`);
+        void publisher().publish(channelFor(id), JSON.stringify({ type: "presence", ...presence })).catch(() => {});
+
+        const cam = getCameraState(id);
+        if (cam.active && cam.frame) {
+          send(`event: camera\ndata: ${JSON.stringify(cam)}\n\n`);
+        }
         send(": connected\n\n");
       } catch (e) {
         console.error("[sse]", e);

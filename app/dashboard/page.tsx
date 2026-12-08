@@ -8,8 +8,8 @@ import { PageHeader } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
-export default async function Dashboard() {
-  const session = await getSession();
+export default async function Dashboard({ searchParams }: { searchParams: Promise<{ removed?: string }> }) {
+  const [{ removed }, session] = await Promise.all([searchParams, getSession()]);
   if (!session) redirect("/login");
   if (session.role === "ADMIN") redirect("/admin");
 
@@ -46,6 +46,11 @@ export default async function Dashboard() {
 
   return (
     <main id="main" className="mx-auto max-w-6xl px-4 py-10">
+      {removed && (
+        <p role="status" className="mb-6 rounded-lg border border-bad bg-surface p-3 font-medium text-bad">
+          You were removed from that classroom by the teacher.
+        </p>
+      )}
       <PageHeader title={`Welcome, ${user.name.split(" ")[0]}`}>
         {live.length > 0
           ? <>You have {live.length === 1 ? "a lecture" : `${live.length} lectures`} live right now. <Link href={`/classroom/${live[0].id}`} className="font-semibold text-ink underline underline-offset-4">Open {live[0].title}</Link>.</>

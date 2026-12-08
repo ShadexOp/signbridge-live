@@ -248,7 +248,7 @@ export default function SignTranslator({ sessionId = "", demo = false, onSentenc
       </div>
 
       <div className="space-y-1 text-sm">
-        <label className="inline-flex min-h-8 items-center gap-2"><input type="checkbox" checked={useGestures} onChange={(e) => setUseGestures(e.target.checked)} /> Recognise everyday word signs (Hello, Thank you, Please, Sorry, Yes, No, Help, I love you)</label>
+        <label className="inline-flex min-h-8 items-center gap-2"><input type="checkbox" checked={useGestures} onChange={(e) => setUseGestures(e.target.checked)} /> Recognise everyday word signs (Hello, Thank you, Help, Stop, More, Understand, I love you…)</label>
         {templates.length > 0 && (
           <label className="flex min-h-8 items-center gap-2"><input type="checkbox" checked={useTaught} onChange={(e) => setUseTaught(e.target.checked)} /> Recognise the {templates.length} sign{templates.length === 1 ? "" : "s"} I taught</label>
         )}
@@ -275,7 +275,7 @@ export default function SignTranslator({ sessionId = "", demo = false, onSentenc
 
       {sent && !demo && <p role="status" className="text-sm">Sent to class: “{sent}”</p>}
       {status && <p role="status" className="text-sm font-medium">{status}</p>}
-      <p className="text-xs opacity-80">Tracks 1 or 2 hands for the ASL alphabet, everyday word signs (Hello, Thank you, Please, Sorry, Yes, No, Help, I love you), and signs you teach.</p>
+      <p className="text-xs opacity-80">Tracks 1 or 2 hands for the ASL alphabet, everyday word signs (Hello, Thank you, Please, Sorry, Yes, No, Help, Stop, More, All done, Understand, Water, I love you), and signs you teach.</p>
     </div>
   );
 }

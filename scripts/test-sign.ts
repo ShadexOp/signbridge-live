@@ -205,6 +205,64 @@ console.log("word builder: all tests passed");
   }
   assert.equal(noWord, "No", "No tap detected");
 
+  // 2-hand "Stop"
+  const grStop = new GestureRecognizer();
+  let stopWord: string | null = null;
+  for (let i = 0; i < 10; i++) {
+    const t = i * 66;
+    const steady = makeHand({ cx: 0.4, cy: 0.65, index: true, middle: true, ring: true, pinky: true });
+    const chop = makeHand({ cx: 0.55, cy: 0.4 + i * 0.02, index: true, middle: true, ring: true, pinky: true });
+    const r = grStop.push([steady, chop], t);
+    if (r.recognized) { stopWord = r.recognized; break; }
+  }
+  assert.equal(stopWord, "Stop", "2-hand Stop detected");
+
+  // 2-hand "All done"
+  const grDone = new GestureRecognizer();
+  let doneWord: string | null = null;
+  for (let i = 0; i < 10; i++) {
+    const t = i * 66;
+    const left = makeHand({ cx: 0.45 - i * 0.02, cy: 0.55, index: true, middle: true, ring: true, pinky: true });
+    const right = makeHand({ cx: 0.55 + i * 0.02, cy: 0.55, index: true, middle: true, ring: true, pinky: true });
+    const r = grDone.push([left, right], t);
+    if (r.recognized) { doneWord = r.recognized; break; }
+  }
+  assert.equal(doneWord, "All done", "2-hand All done detected");
+
+  // 2-hand "More"
+  const grMore = new GestureRecognizer();
+  let moreWord: string | null = null;
+  for (let i = 0; i < 14; i++) {
+    const t = i * 66;
+    const gap = i % 6 < 3 ? 0.06 : 0.16;
+    const left = makeHand({ cx: 0.5 - gap, cy: 0.55, pinch: 0.15 });
+    const right = makeHand({ cx: 0.5 + gap, cy: 0.55, pinch: 0.15 });
+    const r = grMore.push([left, right], t);
+    if (r.recognized) { moreWord = r.recognized; break; }
+  }
+  assert.equal(moreWord, "More", "2-hand More detected");
+
+  // 1-hand "Understand"
+  const grUnd = new GestureRecognizer();
+  let undWord: string | null = null;
+  for (let i = 0; i < 10; i++) {
+    const t = i * 66;
+    const r = grUnd.push([makeHand({ cx: 0.5, cy: 0.35, index: i >= 5 })], t);
+    if (r.recognized) { undWord = r.recognized; break; }
+  }
+  assert.equal(undWord, "Understand", "Understand flick detected");
+
+  // 1-hand "Water"
+  const grWater = new GestureRecognizer();
+  let waterWord: string | null = null;
+  for (let i = 0; i < 14; i++) {
+    const t = i * 66;
+    const y = 0.4 + 0.04 * Math.sin((i / 13) * Math.PI * 3);
+    const r = grWater.push([makeHand({ cx: 0.5, cy: y, index: true, middle: true, ring: true })], t);
+    if (r.recognized) { waterWord = r.recognized; break; }
+  }
+  assert.equal(waterWord, "Water", "Water W-tap detected");
+
   console.log("word gestures (1-hand & 2-hand): all tests passed");
 }
 

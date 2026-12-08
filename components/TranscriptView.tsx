@@ -4,7 +4,15 @@ import { Check, Copy, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { secondaryBtn } from "@/components/ui";
 
-export interface Line { id: string; text: string; source: string; speaker: string | null; flagged: boolean }
+export interface Line {
+  id: string;
+  text: string;
+  source: string;
+  speaker: string | null;
+  flagged: boolean;
+  deleted?: boolean;
+  deletedByName?: string | null;
+}
 
 function highlight(text: string, q: string): React.ReactNode {
   if (!q) return text;
@@ -13,14 +21,18 @@ function highlight(text: string, q: string): React.ReactNode {
   return <>{text.slice(0, i)}<mark className="mark">{text.slice(i, i + q.length)}</mark>{highlight(text.slice(i + q.length), q)}</>;
 }
 
-/** Transcript with search and copy. Flagged lines get a bar; sign lines and questions are labelled. */
-export default function TranscriptView({ lines, hostName }: { lines: Line[]; hostName?: string }) {
+/** Transcript with search and copy. Flagged lines get a bar; sign, question, and deleted lines are labelled. */
+export default function TranscriptView({ lines, hostName, canSeeDeletedOriginal = false }: { lines: Line[]; hostName?: string; canSeeDeletedOriginal?: boolean }) {
   const [q, setQ] = useState("");
   const [copied, setCopied] = useState(false);
-  const shown = useMemo(() => (q.trim() ? lines.filter((l) => l.text.toLowerCase().includes(q.trim().toLowerCase())) : lines), [lines, q]);
+  const shown = useMemo(() => (q.trim() ? lines.filter((l) => !l.deleted && l.text.toLowerCase().includes(q.trim().toLowerCase())) : lines), [lines, q]);
 
   async function copy() {
     const text = lines.map((l) => {
+      if (l.deleted) {
+        const note = `deleted by ${l.deletedByName ?? "user"}`;
+        return canSeeDeletedOriginal && l.text ? `[${note}: ${l.text}]` : `[${note}]`;
+      }
       if (l.source === "SPEECH") return hostName && l.speaker && l.speaker !== hostName ? `[${l.speaker}] ${l.text}` : l.text;
       return `[${l.source === "SIGN" ? "sign" : "question"}${l.speaker ? `: ${l.speaker}` : ""}] ${l.text}`;
     }).join("\n");
@@ -46,10 +58,25 @@ export default function TranscriptView({ lines, hostName }: { lines: Line[]; hos
         <ol className="space-y-2 text-lg leading-relaxed">
           {shown.map((l) => (
             <li key={l.id} className={l.flagged ? "border-l-4 border-primary pl-3" : "pl-4"}>
-              {l.source !== "SPEECH"
-                ? <span className="mr-2 rounded border border-current px-1 text-xs">{l.source === "SIGN" ? "Sign" : "Question"}{l.speaker ? ` · ${l.speaker}` : ""}</span>
-                : hostName && l.speaker && l.speaker !== hostName && <span className="mr-2 rounded border border-current px-1 text-xs">Speech · {l.speaker}</span>}
-              {highlight(l.text, q.trim())}
+              {l.deleted ? (
+                <span className="italic opacity-75">
+                  {canSeeDeletedOriginal ? (
+                    <>
+                      <span className="mr-2 rounded border border-current px-1 text-xs not-italic">Deleted by {l.deletedByName ?? "user"}</span>
+                      {l.text}
+                    </>
+                  ) : (
+                    `(Deleted by ${l.deletedByName ?? "user"})`
+                  )}
+                </span>
+              ) : (
+                <>
+                  {l.source !== "SPEECH"
+                    ? <span className="mr-2 rounded border border-current px-1 text-xs">{l.source === "SIGN" ? "Sign" : "Question"}{l.speaker ? ` · ${l.speaker}` : ""}</span>
+                    : hostName && l.speaker && l.speaker !== hostName && <span className="mr-2 rounded border border-current px-1 text-xs">Speech · {l.speaker}</span>}
+                  {highlight(l.text, q.trim())}
+                </>
+              )}
               {l.flagged && <span className="sr-only"> (flagged)</span>}
             </li>
           ))}

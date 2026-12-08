@@ -58,6 +58,20 @@ export async function createClassroom(_prev: FormState, formData: FormData): Pro
   redirect(`/classroom/${id}`);
 }
 
+async function broadcastParticipants(sessionId: string) {
+  try {
+    const enrollments = await prisma.enrollment.findMany({
+      where: { sessionId },
+      orderBy: { joinedAt: "asc" },
+      select: { joinedAt: true, user: { select: { id: true, name: true } } },
+    });
+    const participants = enrollments.map((e) => ({ id: e.user.id, name: e.user.name, joinedAt: e.joinedAt.toISOString() }));
+    await publisher().publish(channelFor(sessionId), JSON.stringify({ type: "participants", participants }));
+  } catch (e) {
+    console.error("[sessions] publish participants failed", e);
+  }
+}
+
 export async function joinClassroom(_prev: FormState, formData: FormData): Promise<FormState> {
   const session = await getSession();
   if (!session) redirect("/login");
@@ -74,6 +88,8 @@ export async function joinClassroom(_prev: FormState, formData: FormData): Promi
       create: { userId: session.userId, sessionId: room.id },
       update: {},
     });
+    await broadcastParticipants(room.id);
+    revalidatePath(`/classroom/${room.id}`);
   }
   redirect(`/classroom/${room.id}`);
 }
@@ -145,7 +161,12 @@ export async function removeStudent(formData: FormData) {
   const own = await ownRoom(String(formData.get("sessionId") ?? ""));
   const userId = String(formData.get("userId") ?? "");
   if (!own || !isId(userId)) return;
-  await prisma.enrollment.deleteMany({ where: { sessionId: own.room.id, userId } });
+  const { count } = await prisma.enrollment.deleteMany({ where: { sessionId: own.room.id, userId } });
+  if (count) {
+    try { await publisher().publish(channelFor(own.room.id), JSON.stringify({ type: "removed", userId })); }
+    catch (e) { console.error("[sessions] publish removed failed", e); }
+    await broadcastParticipants(own.room.id);
+  }
   revalidatePath(`/classroom/${own.room.id}`);
 }
 
@@ -154,8 +175,10 @@ export async function leaveClassroom(formData: FormData) {
   const session = await getSession();
   const sessionId = String(formData.get("sessionId") ?? "");
   if (!session || !isId(sessionId)) redirect("/dashboard");
-  await prisma.enrollment.deleteMany({ where: { sessionId, userId: session.userId } });
+  const { count } = await prisma.enrollment.deleteMany({ where: { sessionId, userId: session.userId } });
+  if (count) await broadcastParticipants(sessionId);
   revalidatePath("/dashboard");
+  revalidatePath(`/classroom/${sessionId}`);
   redirect("/dashboard");
 }
 
@@ -173,11 +196,18 @@ export async function emailTranscript(sessionId: string): Promise<{ ok: boolean;
   const rl = rateLimit(`transcript-mail:${session.userId}`, LIMITS.emailTranscript);
   if (!rl.ok) return { ok: false, message: waitMessage(rl) };
 
-  const logs = await prisma.transcriptLog.findMany({ where: { sessionId }, orderBy: { seq: "asc" }, take: 5000, select: { text: true, source: true, speaker: true } });
+  const logs = await prisma.transcriptLog.findMany({ where: { sessionId }, orderBy: { seq: "asc" }, take: 5000, select: { text: true, source: true, speaker: true, deletedAt: true, deletedByName: true } });
   if (logs.length === 0) return { ok: false, message: "This lecture has no captions to send yet." };
 
-  const label = (l: { text: string; source: string; speaker: string | null }) => (l.source === "SPEECH" ? l.text : `[${l.source === "SIGN" ? "sign" : "question"}${l.speaker ? `: ${l.speaker}` : ""}] ${l.text}`);
-  const { summary, keyTerms } = summarize(logs.filter((l) => l.source === "SPEECH").map((l) => l.text));
+  const canSeeDeletedOriginal = access.hostId === session.userId || session.role === "ADMIN";
+  const label = (l: { text: string; source: string; speaker: string | null; deletedAt: Date | null; deletedByName: string | null }) => {
+    if (l.deletedAt) {
+      const note = `deleted by ${l.deletedByName ?? "user"}`;
+      return canSeeDeletedOriginal ? `[${note}: ${l.text}]` : `[${note}]`;
+    }
+    return l.source === "SPEECH" ? l.text : `[${l.source === "SIGN" ? "sign" : "question"}${l.speaker ? `: ${l.speaker}` : ""}] ${l.text}`;
+  };
+  const { summary, keyTerms } = summarize(logs.filter((l) => !l.deletedAt && l.source === "SPEECH").map((l) => l.text));
   const r = await sendEmail({ to: { email: user.email, name: user.name }, ...transcriptEmail(user.name, access.title, summary, keyTerms, logs.map(label).join("\n"), `${await appUrl()}/lectures/${sessionId}`) });
   if (!r.ok) { console.error("[email]", r.error); return { ok: false, message: "We couldn't send the email just now. Try again in a moment." }; }
   return { ok: true, message: r.mode === "console" ? "No email provider is configured, so the message was printed in the server console." : `Sent to ${user.email}.` };

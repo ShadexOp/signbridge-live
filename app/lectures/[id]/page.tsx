@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/session";
-import { checkAccess } from "@/lib/transcripts";
+import { checkAccess, sanitizeLogForViewer } from "@/lib/transcripts";
 import DeleteTranscriptButton from "@/components/DeleteTranscriptButton";
 import TranscriptView from "@/components/TranscriptView";
 import SaveOffline from "@/components/SaveOffline";
@@ -23,18 +23,20 @@ export default async function LecturePage({ params, searchParams }: Props) {
   if (!access.ok) { if (access.status === 404) notFound(); redirect("/dashboard"); }
 
   const onlyFlagged = flagged === "1" && session.role === "STUDENT";
-  const [room, logs, myFlags] = await Promise.all([
+  const [room, rawLogs, myFlags] = await Promise.all([
     prisma.classroomSession.findUniqueOrThrow({ where: { id }, include: { host: { select: { name: true } }, notes: { orderBy: { createdAt: "asc" } } } }),
     prisma.transcriptLog.findMany({
       where: { sessionId: id, ...(onlyFlagged && { flags: { some: { userId: session.userId } } }) },
       orderBy: { seq: "asc" },
-      select: { id: true, text: true, source: true, speaker: true },
+      select: { id: true, seq: true, text: true, source: true, speaker: true, authorId: true, deletedAt: true, deletedByName: true, deletedByRole: true },
     }),
     prisma.flag.findMany({ where: { userId: session.userId, log: { sessionId: id } }, select: { logId: true } }),
   ]);
-  const flaggedIds = new Set(myFlags.map((f) => f.logId));
-  const { summary, keyTerms } = summarize(logs.filter((l) => l.source === "SPEECH").map((l) => l.text));
   const isHost = room.hostId === session.userId;
+  const canSeeDeletedOriginal = isHost || session.role === "ADMIN";
+  const logs = rawLogs.map((l) => sanitizeLogForViewer(l, canSeeDeletedOriginal));
+  const flaggedIds = new Set(myFlags.map((f) => f.logId));
+  const { summary, keyTerms } = summarize(logs.filter((l) => !l.deleted && l.source === "SPEECH").map((l) => l.text));
   const link = "underline underline-offset-4";
 
   return (
@@ -51,7 +53,7 @@ export default async function LecturePage({ params, searchParams }: Props) {
         </div>
         <div className="mt-3 flex flex-wrap items-start gap-3">
           <EmailTranscriptButton sessionId={id} />
-          <SaveOffline id={id} title={room.title} lines={logs.map((l) => ({ t: l.text, s: l.source }))} />
+          <SaveOffline id={id} title={room.title} lines={logs.filter((l) => !l.deleted).map((l) => ({ t: l.text, s: l.source }))} />
         </div>
       </header>
 
@@ -66,7 +68,7 @@ export default async function LecturePage({ params, searchParams }: Props) {
 
       <section aria-labelledby="t">
         <h2 id="t" className="sr-only">Transcript</h2>
-        <TranscriptView lines={logs.map((l) => ({ ...l, flagged: flaggedIds.has(l.id) }))} hostName={room.host.name} />
+        <TranscriptView lines={logs.map((l) => ({ ...l, flagged: flaggedIds.has(l.id) }))} hostName={room.host.name} canSeeDeletedOriginal={canSeeDeletedOriginal} />
       </section>
 
       {room.notes.length > 0 && (

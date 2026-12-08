@@ -50,6 +50,6 @@ export async function POST(req: NextRequest) {
   if (!text) return NextResponse.json({ text: "", saved: 0 });
 
   const user = await prisma.user.findUnique({ where: { id: session.userId }, select: { name: true } });
-  const [log] = await appendSegments(sessionId, user?.name ?? "Unknown", [{ text, source: "SPEECH", lang, confidence: null }]);
+  const [log] = await appendSegments(sessionId, user?.name ?? "Unknown", [{ text, source: "SPEECH", lang, confidence: null }], session.userId);
   return NextResponse.json({ text, saved: 1, seq: log.seq });
 }

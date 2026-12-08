@@ -3,10 +3,14 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/session";
-import { checkAccess } from "@/lib/transcripts";
+import { checkAccess, sanitizeLogForViewer } from "@/lib/transcripts";
+import { getCameraState } from "@/lib/classroomState";
 import { isId } from "@/lib/ids";
 import { summarize } from "@/lib/summarize";
 import { endClassroom, leaveClassroom, regenerateJoinCode, removeStudent, startClassroom } from "@/actions/sessions";
+import ClassroomLiveProvider from "@/components/ClassroomLiveProvider";
+import ParticipantsButton from "@/components/ParticipantsButton";
+import TeacherCamera from "@/components/TeacherCamera";
 import SpeechCaptions from "@/components/SpeechCaptions";
 import LiveCaptionFeed from "@/components/LiveCaptionFeed";
 import SignTranslator from "@/components/SignTranslator";
@@ -54,24 +58,46 @@ export default async function ClassroomPage({ params }: Props) {
   const isStudent = user.role === "STUDENT";
   const isLive = room.status === "LIVE";
   const isScheduled = room.status === "SCHEDULED";
+  const canSeeDeletedOriginal = isHost || user.role === "ADMIN";
 
-  const [customSigns, history, myFlags, mine] = await Promise.all([
+  const [customSigns, rawHistory, myFlags, mine] = await Promise.all([
     prisma.customSign.findMany({ where: { userId: user.id }, select: { word: true, samples: true } }),
-    prisma.transcriptLog.findMany({ where: { sessionId: id }, orderBy: { seq: "asc" }, take: 300, select: { id: true, seq: true, text: true, source: true, speaker: true } }),
+    prisma.transcriptLog.findMany({
+      where: { sessionId: id },
+      orderBy: { seq: "asc" },
+      take: 300,
+      select: { id: true, seq: true, text: true, source: true, speaker: true, authorId: true, deletedAt: true, deletedByName: true, deletedByRole: true },
+    }),
     prisma.flag.findMany({ where: { userId: user.id, log: { sessionId: id } }, select: { logId: true } }),
     isStudent ? prisma.enrollment.findUnique({ where: { userId_sessionId: { userId: user.id, sessionId: id } }, select: { lastSeenSeq: true } }) : null,
   ]);
+  const history = rawHistory.map((row) => sanitizeLogForViewer(row, canSeeDeletedOriginal));
 
   // "While you were away": everything after the last line this student saw.
   const lastSeen = mine?.lastSeenSeq ?? 0;
-  const missed = isStudent ? history.filter((l) => l.seq > lastSeen) : [];
+  const missed = isStudent ? history.filter((l) => !l.deleted && l.seq > lastSeen) : [];
   const catchUp = missed.length >= 3 ? { lines: missed, joinedLate: lastSeen === 0, ...summarize(missed.filter((l) => l.source === "SPEECH").map((l) => l.text), { maxSentences: 3, maxTerms: 6 }) } : null;
 
   const display = { fontScale: user.fontScale, highContrast: user.highContrast };
   const when = room.scheduledFor?.toLocaleString([], { dateStyle: "full", timeStyle: "short" });
   const dtAttr = room.scheduledFor?.toISOString();
+  const initialParticipants = room.enrollments.map((e) => ({ id: e.user.id, name: e.user.name, joinedAt: e.joinedAt.toISOString() }));
+  const initialCamera = isLive ? getCameraState(room.id) : { active: false };
 
   return (
+    <ClassroomLiveProvider
+      sessionId={room.id}
+      live={isLive}
+      currentUserId={user.id}
+      isHost={isHost}
+      isAdmin={user.role === "ADMIN"}
+      canSeeDeletedOriginal={canSeeDeletedOriginal}
+      hostId={room.hostId}
+      hostName={room.host.name}
+      initialLogs={history}
+      initialParticipants={initialParticipants}
+      initialCamera={initialCamera}
+    >
     <main id="main" data-contrast={user.highContrast ? "high" : "normal"} className="mx-auto grid max-w-7xl gap-6 p-4 lg:grid-cols-[2fr_1fr]">
       <header className="flex flex-wrap items-start justify-between gap-3 lg:col-span-2">
         <div>
@@ -83,6 +109,7 @@ export default async function ClassroomPage({ params }: Props) {
           </p>
         </div>
         <div className="flex flex-wrap items-start gap-2">
+          <ParticipantsButton />
           {!isLive && !isScheduled && <EmailTranscriptButton sessionId={room.id} />}
           {isHost && (isLive || isScheduled) && (
             <form action={endClassroom}>
@@ -145,13 +172,14 @@ export default async function ClassroomPage({ params }: Props) {
           {user.role !== "ADMIN" && isLive && <SpeechCaptions sessionId={room.id} initialLang={user.preferredLang} whisperEnabled={!!process.env.WHISPER_URL} {...display} />}
           {user.role !== "ADMIN" && <AskQuestion sessionId={room.id} enabled={isLive} />}
           <LiveCaptionFeed
-            sessionId={room.id} initialLogs={history} initialFlagged={myFlags.map((f) => f.logId)}
+            sessionId={room.id} initialFlagged={myFlags.map((f) => f.logId)}
             canFlag={isStudent} reportSeen={isStudent} hostName={room.host.name} translateAvailable={!!process.env.TRANSLATE_URL} live={isLive} {...display}
           />
         </section>
       )}
 
       <aside className={`space-y-6 ${isScheduled ? "lg:col-span-2" : ""}`}>
+        {!isScheduled && <TeacherCamera highContrast={user.highContrast} />}
         {!isScheduled && (
           <section aria-labelledby="sign-heading" className="space-y-3">
             <h2 id="sign-heading" className="text-lg font-semibold">Sign recognition</h2>
@@ -200,5 +228,6 @@ export default async function ClassroomPage({ params }: Props) {
         )}
       </aside>
     </main>
+    </ClassroomLiveProvider>
   );
 }

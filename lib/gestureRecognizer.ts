@@ -128,10 +128,23 @@ interface Sample {
   flat: boolean;
   fist: boolean;
   noShape: boolean;
+  indexOnly: boolean;
+  wShape: boolean;
+}
+
+interface TwoHandSample {
+  t: number;
+  left: HandPose;
+  right: HandPose;
+  leftFlat: boolean;
+  rightFlat: boolean;
+  leftPinched: boolean;
+  rightPinched: boolean;
 }
 
 export class GestureRecognizer {
   private buf: Sample[] = [];
+  private twoBuf: TwoHandSample[] = [];
   private ilySince: number | null = null;
   private ilyEmitted = false;
   private helpSince: number | null = null;
@@ -140,6 +153,7 @@ export class GestureRecognizer {
 
   reset() {
     this.buf = [];
+    this.twoBuf = [];
     this.ilySince = null;
     this.ilyEmitted = false;
     this.helpSince = null;
@@ -154,6 +168,7 @@ export class GestureRecognizer {
   private emit(word: string, now: number, cooldownMs = 1400): string {
     this.cooldownUntil[word] = now + cooldownMs;
     this.buf = [];
+    this.twoBuf = [];
     return word;
   }
 
@@ -170,10 +185,11 @@ export class GestureRecognizer {
       this.helpEmitted = false;
       // Expire stale motion samples if hand disappeared for > 700 ms.
       if (this.buf.length && now - this.buf[this.buf.length - 1].t > 700) this.buf = [];
+      if (this.twoBuf.length && now - this.twoBuf[this.twoBuf.length - 1].t > 700) this.twoBuf = [];
       return { recognized: null, liveLabel: null };
     }
 
-    // 1) Check 2-hand "Help" (flat palm + thumbs-up fist close together).
+    // 1) Check 2-hand "Help" (flat palm + thumbs-up fist close together) and dynamic 2-hand signs.
     if (analyzed.length >= 2) {
       const [a, b] = analyzed;
       const aFlat = isFlatOpen(a.pose);
@@ -190,6 +206,59 @@ export class GestureRecognizer {
         }
         return { recognized: null, liveLabel: "Help" };
       }
+
+      // Buffer 2-hand motion frames (ordered left-to-right by cx).
+      const [left, right] = a.pose.cx <= b.pose.cx ? [a, b] : [b, a];
+      this.twoBuf.push({
+        t: now,
+        left: left.pose,
+        right: right.pose,
+        leftFlat: isFlatOpen(left.pose),
+        rightFlat: isFlatOpen(right.pose),
+        leftPinched: !left.pose.ring && !left.pose.pinky && left.pose.pinchDist < 0.34,
+        rightPinched: !right.pose.ring && !right.pose.pinky && right.pose.pinchDist < 0.34,
+      });
+      this.twoBuf = this.twoBuf.filter((s) => now - s.t <= 1300);
+
+      if (this.twoBuf.length >= 6 && this.twoBuf[this.twoBuf.length - 1].t - this.twoBuf[0].t >= 320) {
+        const mean2 = this.twoBuf.reduce((acc, s) => acc + (s.left.palmSize + s.right.palmSize) / 2, 0) / this.twoBuf.length;
+        const bothFlatRatio = this.twoBuf.filter((s) => s.leftFlat && s.rightFlat).length / this.twoBuf.length;
+        const bothPinchedRatio = this.twoBuf.filter((s) => s.leftPinched && s.rightPinched).length / this.twoBuf.length;
+
+        const xDists = this.twoBuf.map((s) => Math.abs(s.right.cx - s.left.cx));
+        if (bothFlatRatio >= 0.7) {
+          // "All done": both open hands sweep outward apart horizontally.
+          const spread = xDists[xDists.length - 1] - xDists[0];
+          if (spread >= mean2 * 0.55 && this.ready("All done", now)) {
+            return { recognized: this.emit("All done", now), liveLabel: "All done" };
+          }
+          // "Stop": one flat hand stays relatively still while the other moves sharply downward toward it.
+          const ly = this.twoBuf.map((s) => s.left.cy);
+          const ry = this.twoBuf.map((s) => s.right.cy);
+          const lRange = Math.max(...ly) - Math.min(...ly);
+          const rRange = Math.max(...ry) - Math.min(...ry);
+          const lDy = ly[ly.length - 1] - ly[0];
+          const rDy = ry[ry.length - 1] - ry[0];
+          const endDist = Math.hypot(
+            this.twoBuf[this.twoBuf.length - 1].right.cx - this.twoBuf[this.twoBuf.length - 1].left.cx,
+            this.twoBuf[this.twoBuf.length - 1].right.cy - this.twoBuf[this.twoBuf.length - 1].left.cy,
+          );
+          if (
+            endDist < mean2 * 2.5 &&
+            ((lRange < mean2 * 0.35 && rDy >= mean2 * 0.45) || (rRange < mean2 * 0.35 && lDy >= mean2 * 0.45)) &&
+            this.ready("Stop", now)
+          ) {
+            return { recognized: this.emit("Stop", now), liveLabel: "Stop" };
+          }
+        }
+
+        // "More": two pinched/tapered O-hands tapping together horizontally.
+        if (bothPinchedRatio >= 0.65 && Math.min(...xDists) < mean2 * 1.6 && countReversals(xDists, mean2 * 0.14) >= 2 && this.ready("More", now)) {
+          return { recognized: this.emit("More", now), liveLabel: "More" };
+        }
+      }
+    } else {
+      if (this.twoBuf.length && now - this.twoBuf[this.twoBuf.length - 1].t > 500) this.twoBuf = [];
     }
     this.helpSince = null;
     this.helpEmitted = false;
@@ -218,8 +287,15 @@ export class GestureRecognizer {
       !pose.pinky &&
       isFingerCurled(lm, 13, 14, 16, pose.palmSize) &&
       isFingerCurled(lm, 17, 18, 20, pose.palmSize);
+    const indexOnly =
+      pose.index &&
+      !pose.middle &&
+      !pose.ring &&
+      !pose.pinky &&
+      isFingerCurled(lm, 9, 10, 12, pose.palmSize);
+    const wShape = pose.index && pose.middle && pose.ring && !pose.pinky;
 
-    this.buf.push({ t: now, pose, flat, fist, noShape });
+    this.buf.push({ t: now, pose, flat, fist, noShape, indexOnly, wShape });
     this.buf = this.buf.filter((s) => now - s.t <= 1300);
 
     if (this.buf.length < 7) return { recognized: null, liveLabel: null };
@@ -295,6 +371,26 @@ export class GestureRecognizer {
       ) {
         return { recognized: this.emit("Sorry", now), liveLabel: "Sorry" };
       }
+    }
+
+    // "Understand": fist near upper frame flicking index finger up.
+    const half = Math.floor(this.buf.length / 2);
+    const fistStart = this.buf.slice(0, half).filter((s) => s.fist).length;
+    const indexEnd = this.buf.slice(half).filter((s) => s.indexOnly).length;
+    const meanY = ys.reduce((a, b) => a + b, 0) / ys.length;
+    if (fistStart >= 3 && indexEnd >= 3 && meanY < 0.55 && this.ready("Understand", now)) {
+      return { recognized: this.emit("Understand", now), liveLabel: "Understand" };
+    }
+
+    // "Water": W-handshape tapping near chin/mouth.
+    const wRatio = this.buf.filter((s) => s.wShape).length / this.buf.length;
+    if (
+      wRatio >= 0.7 &&
+      meanY < 0.58 &&
+      ((xRange >= meanSize * 0.22 && xRev >= 2) || (yRange >= meanSize * 0.22 && yRev >= 2)) &&
+      this.ready("Water", now)
+    ) {
+      return { recognized: this.emit("Water", now), liveLabel: "Water" };
     }
 
     return { recognized: null, liveLabel: null };

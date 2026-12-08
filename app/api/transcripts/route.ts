@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { isId } from "@/lib/ids";
-import { allowChat, appendSegments, checkAccess, segmentSchema } from "@/lib/transcripts";
+import { allowChat, appendSegments, checkAccess, sanitizeLogForViewer, segmentSchema } from "@/lib/transcripts";
 
 /**
  * GET    /api/transcripts?sessionId=…&format=json|txt|srt&after=<seq>   (host or enrolled student)
@@ -32,18 +32,26 @@ export async function GET(req: NextRequest) {
   const access = await checkAccess(sessionId, session);
   if (!access.ok) return fail(access.status, access.error);
 
-  const [room, logs] = await Promise.all([
+  const canSeeDeletedOriginal = access.hostId === session.userId || session.role === "ADMIN";
+  const [room, rawLogs] = await Promise.all([
     prisma.classroomSession.findUniqueOrThrow({ where: { id: sessionId }, select: { startedAt: true } }),
     prisma.transcriptLog.findMany({
       where: { sessionId, seq: { gt: after } },
       orderBy: { seq: "asc" },
-      select: { id: true, seq: true, text: true, source: true, speaker: true, createdAt: true },
+      select: { id: true, seq: true, text: true, source: true, speaker: true, authorId: true, deletedAt: true, deletedByName: true, deletedByRole: true, createdAt: true },
     }),
   ]);
+  const logs = rawLogs.map((l) => ({ ...sanitizeLogForViewer(l, canSeeDeletedOriginal), createdAt: l.createdAt }));
   const filename = access.title.replace(/[^\w-]+/g, "_") || "transcript";
 
   if (format === "txt") {
-    const body = logs.map((l) => (l.source === "SIGN" ? `[sign${l.speaker ? `: ${l.speaker}` : ""}] ${l.text}` : l.source === "CHAT" ? `[question${l.speaker ? `: ${l.speaker}` : ""}] ${l.text}` : l.text)).join("\n");
+    const body = logs.map((l) => {
+      if (l.deleted) {
+        const note = `deleted by ${l.deletedByName ?? "user"}`;
+        return canSeeDeletedOriginal && l.text ? `[${note}: ${l.text}]` : `[${note}]`;
+      }
+      return l.source === "SIGN" ? `[sign${l.speaker ? `: ${l.speaker}` : ""}] ${l.text}` : l.source === "CHAT" ? `[question${l.speaker ? `: ${l.speaker}` : ""}] ${l.text}` : l.text;
+    }).join("\n");
     return new NextResponse(body, {
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
@@ -61,6 +69,7 @@ export async function GET(req: NextRequest) {
       return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())},${p(d.getUTCMilliseconds(), 3)}`;
     };
     const body = logs
+      .filter((l) => !l.deleted)
       .map((l, i) => {
         const start = l.createdAt.getTime() - t0;
         return `${i + 1}\n${stamp(start)} --> ${stamp(start + 3000)}\n${l.text}\n`;
@@ -98,7 +107,7 @@ export async function POST(req: NextRequest) {
   }
 
   const user = await prisma.user.findUnique({ where: { id: session.userId }, select: { name: true } });
-  const created = await appendSegments(sessionId, user?.name ?? "Unknown", segments);
+  const created = await appendSegments(sessionId, user?.name ?? "Unknown", segments, session.userId);
   return NextResponse.json({ saved: created.length, logs: created }, { status: 201 });
 }
 
