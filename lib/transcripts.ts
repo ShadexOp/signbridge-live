@@ -5,11 +5,11 @@ import { publisher } from "@/lib/redis";
 import { isId } from "@/lib/ids";
 import type { Session } from "@/lib/session";
 
-/** Typed questions: at most one every 2 seconds per person, so nobody can flood the live feed. */
+/** Typed chat/questions: brief 700ms throttle per student so nobody can flood the live feed. */
 const lastChat = ((globalThis as unknown as { __chat?: Map<string, number> }).__chat ??= new Map<string, number>());
 export function allowChat(userId: string, now = Date.now()): boolean {
   const prev = lastChat.get(userId) ?? 0;
-  if (now - prev < 2000) return false;
+  if (now - prev < 700) return false;
   lastChat.set(userId, now);
   if (lastChat.size > 5000) lastChat.clear(); // bound memory
   return true;

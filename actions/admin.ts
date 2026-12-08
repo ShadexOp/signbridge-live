@@ -8,6 +8,7 @@ import { getSession } from "@/lib/session";
 import { isId } from "@/lib/ids";
 import { audit } from "@/lib/audit";
 import { publisher } from "@/lib/redis";
+import { clearLiveRoomCache } from "@/lib/classroomState";
 import { channelFor } from "@/lib/transcripts";
 
 /**
@@ -56,6 +57,7 @@ export async function endSessionAsAdmin(formData: FormData) {
   const id = idSchema.parse(formData.get("sessionId"));
   const { count } = await prisma.classroomSession.updateMany({ where: { id, status: { in: ["LIVE", "SCHEDULED"] } }, data: { status: "ENDED", endedAt: new Date() } });
   if (count) {
+    clearLiveRoomCache(id);
     try { await publisher().publish(channelFor(id), JSON.stringify({ type: "ended" })); }
     catch (e) { console.error("[admin] publish ended failed", e); }
     revalidatePath(`/classroom/${id}`);

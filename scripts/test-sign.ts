@@ -242,26 +242,38 @@ console.log("word builder: all tests passed");
   }
   assert.equal(moreWord, "More", "2-hand More detected");
 
-  // 1-hand "Understand"
+  // 1-hand "Understand" (high near forehead) + non-false-positive on chest-level A->D
   const grUnd = new GestureRecognizer();
   let undWord: string | null = null;
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 12; i++) {
     const t = i * 66;
-    const r = grUnd.push([makeHand({ cx: 0.5, cy: 0.35, index: i >= 5 })], t);
+    const r = grUnd.push([makeHand({ cx: 0.5, cy: 0.35, index: i >= 6 })], t);
     if (r.recognized) { undWord = r.recognized; break; }
   }
   assert.equal(undWord, "Understand", "Understand flick detected");
 
-  // 1-hand "Water"
+  const grNoFalseUnd = new GestureRecognizer();
+  for (let i = 0; i < 12; i++) {
+    const r = grNoFalseUnd.push([makeHand({ cx: 0.5, cy: 0.65, index: i >= 6 })], i * 66);
+    assert.equal(r.recognized, null, "chest-level A->D fingerspelling must not trigger Understand");
+  }
+
+  // 1-hand "Water" (tapping near chin) + non-false-positive on stationary W
   const grWater = new GestureRecognizer();
   let waterWord: string | null = null;
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 16; i++) {
     const t = i * 66;
-    const y = 0.4 + 0.04 * Math.sin((i / 13) * Math.PI * 3);
+    const y = 0.4 + 0.05 * Math.sin((i / 15) * Math.PI * 3.5);
     const r = grWater.push([makeHand({ cx: 0.5, cy: y, index: true, middle: true, ring: true })], t);
     if (r.recognized) { waterWord = r.recognized; break; }
   }
   assert.equal(waterWord, "Water", "Water W-tap detected");
+
+  const grStaticW = new GestureRecognizer();
+  for (let i = 0; i < 14; i++) {
+    const r = grStaticW.push([makeHand({ cx: 0.5, cy: 0.4, index: true, middle: true, ring: true })], i * 66);
+    assert.equal(r.recognized, null, "stationary W must not trigger Water");
+  }
 
   console.log("word gestures (1-hand & 2-hand): all tests passed");
 }

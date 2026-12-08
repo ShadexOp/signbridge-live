@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { checkAccess, sanitizeLogForViewer } from "@/lib/transcripts";
-import { getCameraState } from "@/lib/classroomState";
+import { getCameraState, isCameraLive } from "@/lib/classroomState";
 import { isId } from "@/lib/ids";
 import { summarize } from "@/lib/summarize";
 import { endClassroom, leaveClassroom, regenerateJoinCode, removeStudent, startClassroom } from "@/actions/sessions";
@@ -83,6 +83,7 @@ export default async function ClassroomPage({ params }: Props) {
   const dtAttr = room.scheduledFor?.toISOString();
   const initialParticipants = room.enrollments.map((e) => ({ id: e.user.id, name: e.user.name, joinedAt: e.joinedAt.toISOString() }));
   const initialCamera = isLive ? getCameraState(room.id) : { active: false };
+  const initialCameraLive = isLive ? isCameraLive(room.id) : false;
 
   return (
     <ClassroomLiveProvider
@@ -97,6 +98,7 @@ export default async function ClassroomPage({ params }: Props) {
       initialLogs={history}
       initialParticipants={initialParticipants}
       initialCamera={initialCamera}
+      initialCameraLive={initialCameraLive}
     >
     <main id="main" data-contrast={user.highContrast ? "high" : "normal"} className="mx-auto grid max-w-7xl gap-6 p-4 lg:grid-cols-[2fr_1fr]">
       <header className="flex flex-wrap items-start justify-between gap-3 lg:col-span-2">
@@ -170,7 +172,7 @@ export default async function ClassroomPage({ params }: Props) {
         <section aria-labelledby="captions-heading" className="space-y-4">
           <h2 id="captions-heading" className="sr-only">Live captions</h2>
           {user.role !== "ADMIN" && isLive && <SpeechCaptions sessionId={room.id} initialLang={user.preferredLang} whisperEnabled={!!process.env.WHISPER_URL} {...display} />}
-          {user.role !== "ADMIN" && <AskQuestion sessionId={room.id} enabled={isLive} />}
+          {user.role !== "ADMIN" && <AskQuestion sessionId={room.id} enabled={isLive} isHost={isHost} />}
           <LiveCaptionFeed
             sessionId={room.id} initialFlagged={myFlags.map((f) => f.logId)}
             canFlag={isStudent} reportSeen={isStudent} hostName={room.host.name} translateAvailable={!!process.env.TRANSLATE_URL} live={isLive} {...display}

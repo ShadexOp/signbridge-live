@@ -15,6 +15,8 @@ interface RoomLiveState {
   viewers: Map<string, number>; // userId -> active SSE connections
   hands: Map<string, number>;   // userId -> raised timestamp
   camera: CameraState;
+  rtcLiveUntil: number;
+  verifiedHost?: { userId: string; until: number };
 }
 
 const g = globalThis as unknown as { __classroomLive?: Map<string, RoomLiveState> };
@@ -23,10 +25,44 @@ const rooms = (g.__classroomLive ??= new Map<string, RoomLiveState>());
 function roomFor(sessionId: string): RoomLiveState {
   let r = rooms.get(sessionId);
   if (!r) {
-    r = { viewers: new Map(), hands: new Map(), camera: { active: false, updatedAt: 0 } };
+    r = { viewers: new Map(), hands: new Map(), camera: { active: false, updatedAt: 0 }, rtcLiveUntil: 0 };
     rooms.set(sessionId, r);
   }
   return r;
+}
+
+export function getCachedLiveHost(sessionId: string, userId: string): boolean | null {
+  const r = rooms.get(sessionId);
+  if (!r?.verifiedHost || r.verifiedHost.userId !== userId) return null;
+  if (Date.now() > r.verifiedHost.until) {
+    r.verifiedHost = undefined;
+    return null;
+  }
+  return true;
+}
+
+export function cacheLiveHost(sessionId: string, userId: string, ttlMs = 10_000) {
+  roomFor(sessionId).verifiedHost = { userId, until: Date.now() + ttlMs };
+}
+
+export function clearLiveRoomCache(sessionId: string) {
+  const r = rooms.get(sessionId);
+  if (!r) return;
+  r.verifiedHost = undefined;
+  r.rtcLiveUntil = 0;
+  r.camera = { active: false, updatedAt: 0 };
+}
+
+export function setCameraLive(sessionId: string, active: boolean) {
+  const r = roomFor(sessionId);
+  r.rtcLiveUntil = active ? Date.now() + 35_000 : 0;
+  if (!active) r.camera = { active: false, updatedAt: 0 };
+}
+
+export function isCameraLive(sessionId: string): boolean {
+  const r = rooms.get(sessionId);
+  if (!r) return false;
+  return r.rtcLiveUntil > Date.now() || getCameraState(sessionId).active;
 }
 
 export function getPresence(sessionId: string): PresenceSnapshot {

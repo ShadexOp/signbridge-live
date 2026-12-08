@@ -43,6 +43,21 @@ export async function createSession(session: Session, sv: number) {
 // One database lookup per request, however many components ask who is signed in.
 const loadUser = cache(async (id: string) => prisma.user.findUnique({ where: { id }, select: { role: true, sessionVersion: true } }));
 
+/** Fast JWT-only check (no database lookup) for high-frequency endpoints that pair with short-lived access caches. */
+export async function getSessionPayload(): Promise<Session | null> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, secret());
+    const userId = String(payload.userId);
+    const role = String(payload.role) as Role;
+    if (!isId(userId) || !["TEACHER", "STUDENT", "ADMIN"].includes(role)) return null;
+    return { userId, role };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The signed-in person, or null. The cookie must be valid AND match the user's current sessionVersion, and the
  * role always comes from the database, so an admin changing someone's role takes effect immediately.

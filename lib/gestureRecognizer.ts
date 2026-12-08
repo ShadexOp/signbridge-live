@@ -146,8 +146,10 @@ export class GestureRecognizer {
   private buf: Sample[] = [];
   private twoBuf: TwoHandSample[] = [];
   private ilySince: number | null = null;
+  private ilyLastSeen = 0;
   private ilyEmitted = false;
   private helpSince: number | null = null;
+  private helpLastSeen = 0;
   private helpEmitted = false;
   private cooldownUntil: Record<string, number> = {};
 
@@ -155,8 +157,10 @@ export class GestureRecognizer {
     this.buf = [];
     this.twoBuf = [];
     this.ilySince = null;
+    this.ilyLastSeen = 0;
     this.ilyEmitted = false;
     this.helpSince = null;
+    this.helpLastSeen = 0;
     this.helpEmitted = false;
     this.cooldownUntil = {};
   }
@@ -200,6 +204,7 @@ export class GestureRecognizer {
       const close = Math.hypot(a.pose.cx - b.pose.cx, a.pose.cy - b.pose.cy) < maxSize * 2.8;
       if (close && ((aFlat && bUp) || (bFlat && aUp))) {
         this.helpSince ??= now;
+        this.helpLastSeen = now;
         if (!this.helpEmitted && now - this.helpSince >= 450 && this.ready("Help", now)) {
           this.helpEmitted = true;
           return { recognized: this.emit("Help", now, 1600), liveLabel: "Help" };
@@ -227,9 +232,9 @@ export class GestureRecognizer {
 
         const xDists = this.twoBuf.map((s) => Math.abs(s.right.cx - s.left.cx));
         if (bothFlatRatio >= 0.7) {
-          // "All done": both open hands sweep outward apart horizontally.
+          // "All done": both open hands start near center and sweep outward apart horizontally.
           const spread = xDists[xDists.length - 1] - xDists[0];
-          if (spread >= mean2 * 0.55 && this.ready("All done", now)) {
+          if (xDists[0] < mean2 * 2.2 && spread >= mean2 * 0.65 && this.ready("All done", now)) {
             return { recognized: this.emit("All done", now), liveLabel: "All done" };
           }
           // "Stop": one flat hand stays relatively still while the other moves sharply downward toward it.
@@ -260,24 +265,30 @@ export class GestureRecognizer {
     } else {
       if (this.twoBuf.length && now - this.twoBuf[this.twoBuf.length - 1].t > 500) this.twoBuf = [];
     }
-    this.helpSince = null;
-    this.helpEmitted = false;
+    if (this.helpSince !== null && now - this.helpLastSeen > 220) {
+      this.helpSince = null;
+      this.helpEmitted = false;
+    }
 
-    // Pick primary hand for 1-hand gestures (if 2 hands, prefer one in ILY or flat/moving; else first).
-    const primary = analyzed.find((x) => isILY(x.lm, x.pose)) ?? analyzed[0];
+    // Pick primary hand for 1-hand gestures (prefer ILY, otherwise the higher active hand).
+    const primary = analyzed.find((x) => isILY(x.lm, x.pose))
+      ?? [...analyzed].sort((a, b) => a.pose.cy - b.pose.cy)[0];
     const { lm, pose } = primary;
 
-    // 2) Check static "I love you" (ILY handshape).
+    // 2) Check static "I love you" (ILY handshape) with 220 ms flicker grace.
     if (isILY(lm, pose)) {
       this.ilySince ??= now;
+      this.ilyLastSeen = now;
       if (!this.ilyEmitted && now - this.ilySince >= 500 && this.ready("I love you", now)) {
         this.ilyEmitted = true;
         return { recognized: this.emit("I love you", now, 1500), liveLabel: "I love you" };
       }
       return { recognized: null, liveLabel: "I love you" };
     }
-    this.ilySince = null;
-    this.ilyEmitted = false;
+    if (this.ilySince !== null && now - this.ilyLastSeen > 220) {
+      this.ilySince = null;
+      this.ilyEmitted = false;
+    }
 
     // 3) Buffer recent frames (last 1.3 s) for dynamic word signs.
     const flat = isFlatOpen(pose);
@@ -337,8 +348,8 @@ export class GestureRecognizer {
       if (xRange >= meanSize * 0.7 && xRange > yRange * 1.25 && this.ready("Hello", now)) {
         return { recognized: this.emit("Hello", now), liveLabel: "Hello" };
       }
-      // "Thank you": flat hand moving downward from chin/upper area.
-      if (netDy >= meanSize * 0.6 && yRange > xRange * 1.2 && ys[0] < 0.68 && this.ready("Thank you", now)) {
+      // "Thank you": flat hand starting high near chin/mouth and moving downward cleanly.
+      if (netDy >= meanSize * 0.85 && yRange > xRange * 1.4 && ys[0] < 0.5 && this.ready("Thank you", now)) {
         return { recognized: this.emit("Thank you", now), liveLabel: "Thank you" };
       }
       // "Please": circular rub on chest (2D motion in both X and Y).
@@ -373,21 +384,21 @@ export class GestureRecognizer {
       }
     }
 
-    // "Understand": fist near upper frame flicking index finger up.
+    // "Understand": fist near forehead flicking index finger straight up (must start high to avoid A->D fingerspelling).
     const half = Math.floor(this.buf.length / 2);
     const fistStart = this.buf.slice(0, half).filter((s) => s.fist).length;
     const indexEnd = this.buf.slice(half).filter((s) => s.indexOnly).length;
     const meanY = ys.reduce((a, b) => a + b, 0) / ys.length;
-    if (fistStart >= 3 && indexEnd >= 3 && meanY < 0.55 && this.ready("Understand", now)) {
+    if (this.buf.length >= 8 && fistStart >= 4 && indexEnd >= 4 && ys[0] < 0.45 && meanY < 0.48 && this.ready("Understand", now)) {
       return { recognized: this.emit("Understand", now), liveLabel: "Understand" };
     }
 
-    // "Water": W-handshape tapping near chin/mouth.
+    // "Water": W-handshape tapping repeatedly near chin/mouth.
     const wRatio = this.buf.filter((s) => s.wShape).length / this.buf.length;
     if (
-      wRatio >= 0.7 &&
-      meanY < 0.58 &&
-      ((xRange >= meanSize * 0.22 && xRev >= 2) || (yRange >= meanSize * 0.22 && yRev >= 2)) &&
+      wRatio >= 0.75 &&
+      meanY < 0.5 &&
+      ((xRange >= meanSize * 0.25 && xRev >= 3) || (yRange >= meanSize * 0.25 && yRev >= 3)) &&
       this.ready("Water", now)
     ) {
       return { recognized: this.emit("Water", now), liveLabel: "Water" };

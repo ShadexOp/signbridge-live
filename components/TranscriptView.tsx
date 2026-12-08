@@ -72,7 +72,7 @@ export default function TranscriptView({ lines, hostName, canSeeDeletedOriginal 
               ) : (
                 <>
                   {l.source !== "SPEECH"
-                    ? <span className="mr-2 rounded border border-current px-1 text-xs">{l.source === "SIGN" ? "Sign" : "Question"}{l.speaker ? ` · ${l.speaker}` : ""}</span>
+                    ? <span className="mr-2 rounded border border-current px-1 text-xs">{l.source === "SIGN" ? "Sign" : hostName && l.speaker === hostName ? "Teacher" : "Chat"}{l.speaker ? ` · ${l.speaker}` : ""}</span>
                     : hostName && l.speaker && l.speaker !== hostName && <span className="mr-2 rounded border border-current px-1 text-xs">Speech · {l.speaker}</span>}
                   {highlight(l.text, q.trim())}
                 </>

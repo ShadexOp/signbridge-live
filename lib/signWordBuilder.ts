@@ -97,6 +97,8 @@ export class SignWordBuilder {
   insertWord(word: string, now = 0): BuilderEvent[] {
     const events: BuilderEvent[] = [];
     this.finishWord(events);
+    this.window = [];
+    this.candidate = null;
     this.words.push(word);
     events.push({ type: "word", word });
     this.lastSignAt = now; // restarts the sentence timer, so the sentence is sent after a pause

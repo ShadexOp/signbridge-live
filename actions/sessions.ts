@@ -10,6 +10,7 @@ import { isId } from "@/lib/ids";
 import { sendEmail } from "@/lib/email";
 import { transcriptEmail } from "@/lib/emailTemplates";
 import { publisher } from "@/lib/redis";
+import { clearLiveRoomCache } from "@/lib/classroomState";
 import { channelFor, checkAccess } from "@/lib/transcripts";
 import { LIMITS, rateLimit, waitMessage } from "@/lib/rateLimit";
 import { summarize } from "@/lib/summarize";
@@ -106,6 +107,7 @@ export async function endClassroom(formData: FormData) {
     data: { status: "ENDED", endedAt: new Date() },
   });
   if (count) {
+    clearLiveRoomCache(id);
     try { await publisher().publish(channelFor(id), JSON.stringify({ type: "ended" })); }
     catch (e) { console.error("[sessions] publish ended failed", e); }
     revalidatePath("/dashboard");

@@ -31,8 +31,16 @@ function Chip({ log, hostName }: { log: LogEvent; hostName?: string }) {
     if (!hostName || !log.speaker || log.speaker === hostName) return null;
     return <span className="mr-2 rounded border border-current px-1 align-middle text-[0.6em]">Speech · {log.speaker}</span>;
   }
-  const label = log.source === "SIGN" ? "Sign" : "Question";
-  return <span className="mr-2 rounded border border-current px-1 align-middle text-[0.6em]">{label}{log.speaker ? ` · ${log.speaker}` : ""}</span>;
+  if (log.source === "SIGN") {
+    return <span className="mr-2 rounded border border-current px-1 align-middle text-[0.6em]">Sign{log.speaker ? ` · ${log.speaker}` : ""}</span>;
+  }
+  const isTeacherChat = !!hostName && log.speaker === hostName;
+  const label = isTeacherChat ? "Teacher" : "Chat";
+  return (
+    <span className={`mr-2 rounded border px-1 align-middle text-[0.6em] ${isTeacherChat ? "border-primary bg-primary/10 font-semibold" : "border-current"}`}>
+      {label}{log.speaker ? ` · ${log.speaker}` : ""}
+    </span>
+  );
 }
 
 const SHORTCUTS: [string, string][] = [

@@ -102,8 +102,8 @@ export async function POST(req: NextRequest) {
   if (session.role === "ADMIN" && !isHost) return fail(403, "Administrators cannot post to live classrooms");
 
   if (segments.some((s) => s.source === "CHAT")) {
-    if (segments.some((s) => s.source === "CHAT" && s.text.length > 300)) return fail(400, "Questions are limited to 300 characters");
-    if (!allowChat(session.userId)) return fail(429, "Please wait a moment before sending another question");
+    if (segments.some((s) => s.source === "CHAT" && s.text.length > 300)) return fail(400, "Messages are limited to 300 characters");
+    if (!isHost && !allowChat(session.userId)) return fail(429, "Please wait a moment before sending another message");
   }
 
   const user = await prisma.user.findUnique({ where: { id: session.userId }, select: { name: true } });

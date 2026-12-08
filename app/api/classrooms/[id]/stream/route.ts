@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { publisher, subscribe } from "@/lib/redis";
-import { addViewer, getCameraState, removeViewer } from "@/lib/classroomState";
+import { addViewer, getCameraState, isCameraLive, removeViewer } from "@/lib/classroomState";
 import { channelFor, checkAccess, sanitizeLogForViewer, type LogEvent } from "@/lib/transcripts";
 
 export const runtime = "nodejs";
@@ -14,7 +14,8 @@ type StreamMsg =
   | { type: "presence"; onlineUserIds: string[]; raisedUserIds: string[] }
   | { type: "participants"; participants: { id: string; name: string; joinedAt: string }[] }
   | { type: "removed"; userId: string }
-  | { type: "deleted"; id: string; deletedByName: string; deletedByRole: string; authorId: string | null };
+  | { type: "deleted"; id: string; deletedByName: string; deletedByRole: string; authorId: string | null }
+  | { type: "signal"; kind: string; viewerId?: string; target?: "host" | "viewer"; active?: boolean; sdp?: unknown; candidate?: unknown };
 
 /**
  * Server-Sent Events feed of new transcript lines, camera frames, presence, and moderation events.
@@ -100,6 +101,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
               send(`event: participants\ndata: ${JSON.stringify({ participants: msg.participants })}\n\n`);
               return;
             }
+            if (msg.type === "signal") {
+              const isHostViewer = access.hostId === session.userId;
+              const forHost = msg.kind === "join" || msg.kind === "need-fallback" || msg.kind === "answer" || (msg.kind === "ice" && msg.target === "host");
+              const forViewer = msg.kind === "host-status" || msg.kind === "offer" || (msg.kind === "ice" && msg.target === "viewer");
+              if ((forHost && isHostViewer) || (forViewer && !isHostViewer)) {
+                send(`event: signal\ndata: ${JSON.stringify({ kind: msg.kind, viewerId: msg.viewerId, target: msg.target, active: msg.active, sdp: msg.sdp, candidate: msg.candidate })}\n\n`);
+              }
+              return;
+            }
           }
           if (replaying) buffered.push(msg as LogEvent);
           else emit(msg as LogEvent);
@@ -122,6 +132,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         const cam = getCameraState(id);
         if (cam.active && cam.frame) {
           send(`event: camera\ndata: ${JSON.stringify(cam)}\n\n`);
+        }
+        if (access.hostId !== session.userId && isCameraLive(id)) {
+          send(`event: signal\ndata: ${JSON.stringify({ kind: "host-status", active: true })}\n\n`);
         }
         send(": connected\n\n");
       } catch (e) {

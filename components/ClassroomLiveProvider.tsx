@@ -15,6 +15,17 @@ export interface CameraFeed {
   frame?: string;
 }
 
+export interface SignalMsg {
+  kind: "host-status" | "join" | "need-fallback" | "offer" | "answer" | "ice";
+  viewerId?: string;
+  target?: "host" | "viewer";
+  active?: boolean;
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit;
+}
+
+type SignalListener = (msg: SignalMsg) => void;
+
 interface ClassroomLiveContextValue {
   sessionId: string;
   live: boolean;
@@ -31,10 +42,13 @@ interface ClassroomLiveContextValue {
   onlineUserIds: string[];
   raisedUserIds: string[];
   camera: CameraFeed;
+  cameraLive: boolean;
   deleteMessage: (logId: string) => Promise<boolean>;
   toggleHand: (raised: boolean) => Promise<void>;
   lowerStudentHand: (userId: string) => Promise<void>;
   clearAllHands: () => Promise<void>;
+  sendSignal: (msg: SignalMsg, keepalive?: boolean) => Promise<void>;
+  subscribeSignal: (fn: SignalListener) => () => void;
 }
 
 const ClassroomLiveContext = createContext<ClassroomLiveContextValue | null>(null);
@@ -57,6 +71,7 @@ interface ProviderProps {
   initialLogs: LogEvent[];
   initialParticipants: Participant[];
   initialCamera: CameraFeed;
+  initialCameraLive: boolean;
   children: React.ReactNode;
 }
 
@@ -72,6 +87,7 @@ export default function ClassroomLiveProvider({
   initialLogs,
   initialParticipants,
   initialCamera,
+  initialCameraLive,
   children,
 }: ProviderProps) {
   const router = useRouter();
@@ -80,11 +96,13 @@ export default function ClassroomLiveProvider({
   const [onlineUserIds, setOnlineUserIds] = useState<string[]>([]);
   const [raisedUserIds, setRaisedUserIds] = useState<string[]>([]);
   const [camera, setCamera] = useState<CameraFeed>(initialCamera);
+  const [cameraLive, setCameraLive] = useState<boolean>(initialCameraLive);
   const [connected, setConnected] = useState(false);
   const [endedByStream, setEndedByStream] = useState(false);
   const ended = !live || endedByStream;
 
   const lastSeq = useRef(initialLogs.at(-1)?.seq ?? 0);
+  const signalListeners = useRef(new Set<SignalListener>());
 
   useEffect(() => {
     if (!live) return;
@@ -137,6 +155,15 @@ export default function ClassroomLiveProvider({
       es.addEventListener("camera", (e) => {
         const c = JSON.parse((e as MessageEvent).data) as CameraFeed;
         setCamera(c.active ? { active: true, frame: c.frame } : { active: false });
+        if (c.active) setCameraLive(true);
+      });
+      es.addEventListener("signal", (e) => {
+        const msg = JSON.parse((e as MessageEvent).data) as SignalMsg;
+        if (msg.kind === "host-status") {
+          setCameraLive(!!msg.active);
+          if (!msg.active) setCamera({ active: false });
+        }
+        signalListeners.current.forEach((fn) => fn(msg));
       });
       es.addEventListener("presence", (e) => {
         const p = JSON.parse((e as MessageEvent).data) as { onlineUserIds: string[]; raisedUserIds: string[] };
@@ -158,6 +185,7 @@ export default function ClassroomLiveProvider({
         clearTimeout(retry);
         setConnected(false);
         setEndedByStream(true);
+        setCameraLive(false);
         setCamera({ active: false });
         es?.close();
         router.refresh();
@@ -235,6 +263,20 @@ export default function ClassroomLiveProvider({
     }
   }, [sessionId]);
 
+  const sendSignal = useCallback(async (msg: SignalMsg, keepalive = false) => {
+    await fetch(`/api/classrooms/${sessionId}/signal`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(msg),
+      keepalive,
+    }).catch(() => {});
+  }, [sessionId]);
+
+  const subscribeSignal = useCallback((fn: SignalListener) => {
+    signalListeners.current.add(fn);
+    return () => { signalListeners.current.delete(fn); };
+  }, []);
+
   return (
     <ClassroomLiveContext.Provider
       value={{
@@ -253,10 +295,13 @@ export default function ClassroomLiveProvider({
         onlineUserIds,
         raisedUserIds,
         camera,
+        cameraLive,
         deleteMessage,
         toggleHand,
         lowerStudentHand,
         clearAllHands,
+        sendSignal,
+        subscribeSignal,
       }}
     >
       {children}
