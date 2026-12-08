@@ -45,3 +45,5 @@ next-env.d.ts
 /public/models/hand_landmarker.task
 # local database
 /prisma/dev.db*
+
+.vscode/
