@@ -62,7 +62,7 @@ npm run dev
 
 Run these from the folder that contains `package.json`. If `db:setup` or the app complains about the database, run `npm run doctor`: it explains in plain language what to fix.
 
-Open <http://localhost:3000>. This works the same on Windows, macOS and Linux.
+Open <https://signbridge-live.onrender.com> (or <http://localhost:3000> when running locally). This works the same on Windows, macOS and Linux.
 
 **Email is optional while you try it.** With no Brevo key, the confirmation and password-reset links are printed in the terminal and (in development) shown on screen, so you can register and sign in straight away. To send real email, follow [`docs/BREVO.md`](docs/BREVO.md).
 
@@ -113,7 +113,7 @@ Sign in at `/login` with that username (email sign-in isn't set up yet) and you 
 | `REDIS_URL` | no | Leave unset for in-memory sync. Set it (e.g. `redis://127.0.0.1:6379`, or a free hosted URL from [Upstash](https://upstash.com)) to share live sessions across several server processes |
 | `BREVO_API_KEY` | no | Brevo transactional-email key. Without it, emails are printed in the server console. See `docs/BREVO.md` |
 | `BREVO_SENDER_EMAIL` / `BREVO_SENDER_NAME` | with the key | The "From" address (must be verified in Brevo) and display name |
-| `APP_URL` | production | Public address of the site, used in emailed links (e.g. `https://captions.your-school.example`) |
+| `APP_URL` | production | Public address of the site, used in emailed links (e.g. `https://signbridge-live.onrender.com`) |
 | `CRON_SECRET` | no | Enables `/api/cron/reminders` (scheduled-lecture reminder emails) |
 | `TRANSLATE_URL` | no | A LibreTranslate server, to translate captions (`docker compose --profile translate up -d`) |
 | `WHISPER_URL` | no | Address of the Whisper service. Leave empty to hide the Whisper option |

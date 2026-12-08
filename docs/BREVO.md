@@ -41,10 +41,10 @@ For a school project, a verified personal or school address works. For real use,
 BREVO_API_KEY="xkeysib-..."
 BREVO_SENDER_EMAIL="the-address-you-verified@example.com"
 BREVO_SENDER_NAME="Classroom Captions"
-APP_URL="http://localhost:3000"
+APP_URL="https://signbridge-live.onrender.com"
 ```
 
-`APP_URL` is the public address of your site. It goes into the links inside emails. For local testing use `http://localhost:3000`; in production use your real address, for example `https://captions.your-school.example`.
+`APP_URL` is the public address of your site. It goes into the links inside emails. For local testing use `http://localhost:3000`; in production use `https://signbridge-live.onrender.com`.
 
 Restart `npm run dev` after changing `.env`.
 
@@ -74,8 +74,8 @@ A teacher can schedule a lecture for later. Students who have joined can be emai
    Authorization: Bearer <CRON_SECRET>
    ```
 
-   - **Windows:** Task Scheduler running `curl.exe -H "Authorization: Bearer YOUR_SECRET" http://localhost:3000/api/cron/reminders` every 5 minutes.
-   - **Linux/macOS:** a cron line `*/5 * * * * curl -s -H "Authorization: Bearer YOUR_SECRET" https://your-app/api/cron/reminders`.
+   - **Windows:** Task Scheduler running `curl.exe -H "Authorization: Bearer YOUR_SECRET" https://signbridge-live.onrender.com/api/cron/reminders` every 5 minutes.
+   - **Linux/macOS:** a cron line `*/5 * * * * curl -s -H "Authorization: Bearer YOUR_SECRET" https://signbridge-live.onrender.com/api/cron/reminders`.
    - **Hosted:** your platform's cron feature (for example Vercel Cron, GitHub Actions on a schedule, or cron-job.org).
 
 Each lecture is reminded once, however often you call it. With no `CRON_SECRET` the endpoint is switched off.

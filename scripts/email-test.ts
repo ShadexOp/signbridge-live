@@ -13,7 +13,7 @@ async function main() {
   if (!emailConfigured()) {
     console.log("\nBREVO_API_KEY is not set, so nothing will really be sent. The message that WOULD be sent:\n");
   }
-  const base = (process.env.APP_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+  const base = (process.env.APP_URL ?? "https://signbridge-live.onrender.com").replace(/\/+$/, "");
   const r = await sendEmail({ to: { email: to, name: "Test" }, ...verifyEmail("Test", `${base}/verify?token=this-is-only-a-test`) });
 
   if (r.ok && r.mode === "brevo") console.log(`\n✔ Brevo accepted the message for ${to}. Check the inbox (and spam folder).\n  If it never arrives, see docs/BREVO.md, "Troubleshooting".\n`);

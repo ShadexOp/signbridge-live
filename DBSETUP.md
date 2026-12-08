@@ -19,7 +19,7 @@ npm run doctor              # checks everything
 npm run dev
 ```
 
-Then open <http://localhost:3000>. Sign in as **admin** / **Meow@123**, or create a normal account on the Register page.
+Then open <https://signbridge-live.onrender.com> (or <http://localhost:3000> locally). Sign in as **admin** / **Meow@123**, or create a normal account on the Register page.
 
 ---
 
